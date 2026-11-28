@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Create the local signing identity a C2PA-signed build signs with.
+
+Writes an issuing CA and one signing certificate into a directory outside any
+repository, and prints the two variables the build reads. The key stays where
+it is written; the build is given paths, never key material.
+
+Two certificates rather than one: c2pa refuses a self-signed CA as a claim
+signer, so the signer is a leaf issued by a CA that is used for nothing else.
+The result validates. It does not reach the ``Trusted`` state, which requires a
+certificate that chains to the C2PA trust list, and that list admits only
+certificate authorities.
+
+  scripts/c2pa-make-identity ~/.config/ssccs/c2pa
+
+Prints shell assignments, so an operator can evaluate them once per build.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SUBJECT_CA = "/CN={org} Documentation Signing CA/O={org}"
+SUBJECT_LEAF = "/CN={org} Build Signing {year}/O={org}"
+
+LEAF_EXTENSIONS = (
+    "basicConstraints=critical,CA:FALSE\n"
+    "keyUsage=critical,digitalSignature\n"
+    "extendedKeyUsage=emailProtection\n"
+)
+
+
+def _fail(message: str) -> "None":
+    print(f"c2pa-make-identity: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def _run(openssl: str, args: list[str]) -> None:
+    result = subprocess.run([openssl, *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        _fail(f"openssl {' '.join(args)} failed: {result.stderr.strip()}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 1:
+        _fail("usage: c2pa-make-identity <directory> [organization]")
+
+    openssl = shutil.which("openssl")
+    if not openssl:
+        _fail("openssl is not on PATH")
+
+    directory = Path(argv[0]).expanduser()
+    organization = argv[1] if len(argv) > 1 else "SSCCS.org"
+
+    key_path = directory / "key.pem"
+    if key_path.exists():
+        _fail(f"{directory} already holds an identity; refusing to replace it")
+
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+
+    ca_key = directory / "ca.key"
+    ca_cert = directory / "ca.pem"
+    leaf_key = directory / "key.pem"
+    leaf_csr = directory / "leaf.csr"
+    leaf_cert = directory / "signer.pem"
+    chain = directory / "chain.pem"
+    extensions = directory / "leaf.ext"
+
+    year = subprocess.run(["date", "+%Y"], capture_output=True, text=True).stdout.strip()
+    ca_subject = SUBJECT_CA.format(org=organization)
+    leaf_subject = SUBJECT_LEAF.format(org=organization, year=year)
+
+    _run(openssl, ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(ca_key)])
+    _run(
+        openssl,
+        [
+            "req", "-new", "-x509", "-key", str(ca_key), "-out", str(ca_cert),
+            "-days", "3650", "-subj", ca_subject,
+            "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+        ],
+    )
+    _run(openssl, ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(leaf_key)])
+    _run(openssl, ["req", "-new", "-key", str(leaf_key), "-out", str(leaf_csr), "-subj", leaf_subject])
+    extensions.write_text(LEAF_EXTENSIONS, encoding="utf-8")
+    _run(
+        openssl,
+        [
+            "x509", "-req", "-in", str(leaf_csr), "-CA", str(ca_cert), "-CAkey", str(ca_key),
+            "-CAcreateserial", "-out", str(leaf_cert), "-days", "1825",
+            "-extfile", str(extensions),
+        ],
+    )
+
+    # c2patool reads the chain leaf first, and the CA that issued it after.
+    chain.write_text(
+        leaf_cert.read_text(encoding="utf-8") + ca_cert.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    # The CSR and the extension file served their purpose; the CA key stays so
+    # the certificate can be reissued, and it is the one file that must not leak.
+    leaf_csr.unlink(missing_ok=True)
+    extensions.unlink(missing_ok=True)
+    os.chmod(ca_key, 0o600)
+    os.chmod(leaf_key, 0o600)
+
+    print(f"export C2PA_SIGNER_PATH={Path(__file__).resolve().parent / 'c2pa-signer'}")
+    print(f'export C2PA_KEY="{leaf_key}"')
+    print(f'export C2PA_CERT="{chain}"')
+    print(
+        "# The signature validates. It is not on the C2PA trust list, so a "
+        "validator reports it as untrusted.",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

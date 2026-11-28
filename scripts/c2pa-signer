@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Sign C2PA claim bytes with a key that only this process reads.
+
+``c2patool --signer-path`` runs this for every signature. It answers the
+``--signer-info`` query with the algorithm, the certificate chain, and the
+reserved size, and otherwise reads the claim bytes on stdin and writes a raw
+signature on stdout. The private key is read here and nowhere else, so it need
+not appear in the environment c2patool inherits.
+
+Environment:
+  C2PA_KEY   path to the EC P-256 private key (PEM). Required.
+  C2PA_CERT  path to the signing certificate chain, leaf first (PEM). Required.
+  C2PA_ALG   signing algorithm. Only es256 is implemented.
+  C2PA_TSA   time stamp authority URL. Optional.
+
+The chain must name one issuer and a different subject. c2pa disallows a
+self-signed CA certificate as the signer, so the leaf is issued by a CA that
+stays offline; ``scripts/c2pa-make-identity`` produces that pair.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+# COSE writes the signature through a fixed reservation, and the encoder fails a
+# signature that fills it. c2pa itself reserves a flat 10000 bytes before the
+# certificates. ECDSA P-256 needs 72; the spare is headroom, not padding.
+RESERVE_SIZE = 10_000
+
+SUPPORTED_ALG = "es256"
+
+
+def _fail(message: str) -> "None":
+    print(f"c2pa-signer: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def _require(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        _fail(f"{name} is not set")
+    return value
+
+
+def _openssl() -> str:
+    tool = shutil.which("openssl")
+    if not tool:
+        _fail("openssl is not on PATH")
+    return tool
+
+
+def _read(path: str, label: str) -> bytes:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as exc:
+        _fail(f"cannot read the {label} at {path}: {exc}")
+
+
+def _signer_info(alg: str, cert_path: str, tsa_url: str | None) -> dict:
+    info = {
+        "alg": alg,
+        "sign_cert": _read(cert_path, "certificate chain").decode("utf-8"),
+        "reserve_size": RESERVE_SIZE,
+    }
+    if tsa_url:
+        info["tsa_url"] = tsa_url
+    return info
+
+
+def _check_key(key_path: str) -> None:
+    """Refuse a key the signature step cannot use before a build depends on it."""
+    openssl = _openssl()
+    result = subprocess.run(
+        [openssl, "pkey", "-in", key_path, "-noout"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        _fail(f"cannot read the private key at {key_path}: {result.stderr.strip()}")
+
+
+def _sign(key_path: str) -> bytes:
+    openssl = _openssl()
+    result = subprocess.run(
+        [openssl, "dgst", "-sha256", "-sign", key_path],
+        input=sys.stdin.buffer.read(),
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        _fail(result.stderr.decode("utf-8", "replace").strip() or "openssl failed")
+    if not result.stdout:
+        _fail("openssl produced an empty signature")
+    return result.stdout
+
+
+def main(argv: list[str]) -> int:
+    alg = (os.environ.get("C2PA_ALG") or SUPPORTED_ALG).strip().lower()
+    if alg != SUPPORTED_ALG:
+        _fail(f"unsupported algorithm {alg}; this signer implements {SUPPORTED_ALG} only")
+
+    key_path = _require("C2PA_KEY")
+    cert_path = _require("C2PA_CERT")
+
+    if "--signer-info" in argv:
+        _check_key(key_path)
+        json.dump(_signer_info(alg, cert_path, os.environ.get("C2PA_TSA") or None), sys.stdout)
+        sys.stdout.write("\n")
+        return 0
+
+    sys.stdout.buffer.write(_sign(key_path))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

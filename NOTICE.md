@@ -11,7 +11,7 @@ Components redistributed in the Docker image:
 | Quarto CLI | 1.9.35 | MIT License, Copyright (c) 2020-2024 Posit Software, PBC | https://github.com/quarto-dev/quarto-cli/tree/v1.9.35 |
 | Pandoc | bundled with Quarto CLI | GPL-2.0-or-later | https://github.com/jgm/pandoc |
 | TinyTeX | TeX Live based distribution | per-package licenses (LPPL, GPL, and others), texts under `texmf-dist/doc` | https://github.com/rstudio/tinytex-releases, https://tug.org/texlive |
-| c2patool | 0.9.12 | Apache-2.0 OR MIT | https://github.com/contentauth/c2patool/tree/v0.9.12 |
+| c2patool | 0.29.0 | Apache-2.0 OR MIT | https://github.com/contentauth/c2patool/tree/v0.29.0 |
 | rumdl | 0.1.86 | MIT License | https://github.com/rvben/rumdl |
 | uv | latest from ghcr.io/astral-sh/uv | MIT OR Apache-2.0 | https://github.com/astral-sh/uv |
 

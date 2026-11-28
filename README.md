@@ -76,7 +76,7 @@ Every command that takes a docs root stops when the path is not a directory, and
 
 `--website` renders the Quarto website profile. It owns the site directory (`_site` by default, or `--output-dir`), and it clears that directory before it renders, so a website build replaces the site rather than adding to it.
 
-`--article` renders the PDF form of each target and assembles the distribution an article is published as: the PDF, the LaTeX source a format that keeps one (`keep-tex: true`) leaves beside it, the figures, the media, the `_files` entry the document inputs, and the c2pa signature its name carries. A project's `_files` holds the generated metadata file of every document, so only the tex this document inputs is assembled, and only the signature named after it. The manifest the signature was produced from is a tracked source rather than a build output, so the distribution carries the signature and stops short of it. The article assembles a signature that is already beside the document and does not sign one; signing belongs to a build whose configuration enables it. Each document's distribution is a directory named after it, beside the document itself, or under `--output-dir` when one is given. It is the form an external deploy channel carries, which is what lets a Zenodo-style channel be added as a plugin: `sdb build docs --article` produces the article, and a deploy activation names the directory it publishes.
+`--article` renders the PDF form of each target and assembles the distribution an article is published as: the PDF, the LaTeX source a format that keeps one (`keep-tex: true`) leaves beside it, the figures, the media, and the `_files` entry the document inputs. A project's `_files` holds the generated metadata file of every document, so only the tex this document inputs is assembled. Each document's distribution is a directory named after it, beside the document itself, or under `--output-dir` when one is given. It is the form an external deploy channel carries, which is what lets a Zenodo-style channel be added as a plugin: `sdb build docs --article` produces the article, and a deploy activation names the directory it publishes.
 
 A target is named by its target name, or by a short name that selects a document the way `sdb render` does: the best match wins, and any other match is named. That is how a document is reached without its target name, and it is the invocation the removed `sdb pub` command had.
 
@@ -236,6 +236,39 @@ The contract the step judges is the macro list its generator writes. A header is
 A header may guard the input with `\IfFileExists` and declare the macros it uses in the other branch. sdbs supplies the values, and a render that never reaches sdbs compiles with them empty rather than failing on an absent file. The reference repair inserts that guarded form, so a document the step repairs keeps rendering without sdbs.
 
 The sequence tolerates a step that fails, because an absent optional tool must not fail a build. It logs a count when it finishes, such as `Pre-build: 4 of 4 step(s) completed`, and a step that raised or exited non-zero is named in that line. A skipped step is named too, since a tool missing from `PATH` is normal rather than a failure.
+
+## Signed Documents
+
+A target whose configuration sets `c2pa: true` is signed after it renders, and a build that cannot produce a valid signature fails rather than publishing an unsigned document. The signature is a C2PA manifest store embedded in the PDF, so it binds the file a reader opens, travels with it through a channel, and survives a copy. Nothing is written beside the document.
+
+What the signature asserts comes from a tracked source beside the document, `<stem>.c2pa_manifest.json`. It declares the assertions and nothing else: the credentials, the algorithm, and the timestamp authority belong to the build environment, and the loader refuses a manifest that carries them.
+
+### Credentials
+
+`C2PA_SIGNER_PATH` names a program that signs claim bytes. This is the arrangement to use: the private key stays inside that program, so it never enters the build environment and never reaches `c2patool`. `scripts/c2pa-signer` implements the protocol, reading `C2PA_KEY` and `C2PA_CERT`. The alternative, `C2PA_SIGN_CERT` and `C2PA_PRIVATE_KEY` in the environment, exists for development.
+
+| Variable | Meaning |
+|---|---|
+| `C2PA_SIGNER_PATH` | A program that signs claim bytes on stdin and answers `--signer-info` |
+| `C2PA_KEY` | Private key path, read by `scripts/c2pa-signer` |
+| `C2PA_CERT` | Certificate chain path, leaf first, read by `scripts/c2pa-signer` |
+| `C2PATOOL` | The binary to use when `c2patool` is not the one on `PATH` |
+| `C2PA_TSA_URL` | Time stamp authority, so a signature outlives its certificate |
+| `C2PA_REQUIRE_TRUST` | Fail a signature whose credential is not on a trust list |
+
+`c2patool` 0.29.0 or newer is required. PDF manifest writing landed in c2pa 0.92.0, and 0.29.0 is the first `c2patool` release that carries it; an older tool answers `type is unsupported` for every PDF.
+
+### Creating an identity
+
+`scripts/c2pa-make-identity <directory>` writes an issuing CA and a signing certificate, and prints the variables to export. Two certificates rather than one, because c2pa refuses a self-signed CA as a claim signer. Keep the directory outside any repository:
+
+```bash
+scripts/c2pa-make-identity ~/.config/ssccs/c2pa
+eval "$(scripts/c2pa-make-identity ~/.config/ssccs/c2pa 2>/dev/null)"
+c2patool docs/whitepaper/whitepaper.pdf
+```
+
+The signature validates. That is the limit of what this arrangement can assert. A certificate reaches the `Trusted` state only by chaining to the C2PA trust list, and that list admits certificate authorities. Until one is obtained, every signature this build writes reports `signingCredential.untrusted`. Set `C2PA_REQUIRE_TRUST` once the deployment holds such a certificate, so a build cannot quietly fall back to an untrusted credential.
 
 ## Documentation
 
