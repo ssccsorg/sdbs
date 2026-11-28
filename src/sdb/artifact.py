@@ -151,7 +151,15 @@ class C2PAArtifactHandler(LinkedArtifactHandler):
 
 
 def _source_record(qmd_path: Path, docs_root: Path, signed: Path) -> Dict[str, Any]:
-    """What the signature says it was made from, in names a reader can resolve."""
+    """What the signature says it was made from, in names a reader can resolve.
+
+    The digest is over the source document's bytes, and it is the one the
+    version mark states, so the mark's six-character segment is its prefix. The
+    signature covers this value, so changing either the document or the claim
+    breaks the manifest that carries it.
+    """
+    from sdb.utils.c2pa import file_digest
+
     try:
         source = str(qmd_path.relative_to(docs_root))
     except ValueError:
@@ -160,6 +168,7 @@ def _source_record(qmd_path: Path, docs_root: Path, signed: Path) -> Dict[str, A
         "path": source,
         "claim_generator": CLAIM_GENERATOR,
         "asset": signed.name,
+        "sha256": file_digest(qmd_path),
     }
 
 

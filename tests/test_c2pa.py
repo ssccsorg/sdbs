@@ -324,6 +324,41 @@ class TestSignerArgs:
         assert c2pa._signer_args(c2pa.SigningConfig()) == []
 
 
+class TestSourceRecord:
+    """The claim states the source revision its signature covers."""
+
+    def test_the_digest_is_the_source_document(self, tmp_path: Path) -> None:
+        import hashlib
+
+        from sdb.artifact import _source_record
+
+        qmd = tmp_path / "doc.qmd"
+        qmd.write_bytes(b"---\ntitle: T\n---\n")
+        pdf = tmp_path / "doc.pdf"
+        pdf.write_bytes(b"%PDF")
+
+        record = _source_record(qmd, tmp_path, pdf)
+
+        assert record["sha256"] == hashlib.sha256(qmd.read_bytes()).hexdigest()
+        assert record["path"] == "doc.qmd"
+        assert record["asset"] == "doc.pdf"
+
+    def test_a_source_outside_the_root_is_still_named_and_digested(
+        self, tmp_path: Path
+    ) -> None:
+        from sdb.artifact import _source_record
+
+        qmd = tmp_path / "doc.qmd"
+        qmd.write_bytes(b"x")
+        elsewhere = tmp_path / "root"
+        elsewhere.mkdir()
+
+        record = _source_record(qmd, elsewhere, tmp_path / "doc.pdf")
+
+        assert record["path"] == "doc.qmd"
+        assert len(record["sha256"]) == 64
+
+
 class TestHandler:
     def test_signing_writes_into_the_asset_rather_than_beside_it(self) -> None:
         handler = C2PAArtifactHandler()
