@@ -177,7 +177,7 @@ class TestTheSignatureMark:
         assert len(signed) == 1
         assert signed[0]["content"] == "C2PA331741"
         assert signed[0]["link"] == "https://c2pa.org"
-        assert signed[0]["content_class"] == "bi bi-patch-check"
+        assert signed[0]["content_class"] == "bi bi-shield-check"
 
     def test_the_pdf_grid_does_not_restate_the_signature(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
