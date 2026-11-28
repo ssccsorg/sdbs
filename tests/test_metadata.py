@@ -489,9 +489,10 @@ class TestVersionMarkSignature:
         assert "C2PA" not in rendered
         assert self.SERIAL not in rendered
 
-    def test_a_signed_document_states_the_serial(
+    def test_a_signed_document_states_the_serial_as_a_suffix(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The chain carries a prefix of the serial, so it stays on one line."""
         monkeypatch.setattr(
             c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
         )
@@ -499,8 +500,18 @@ class TestVersionMarkSignature:
 
         rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
 
-        assert "C2PA" in rendered
-        assert self.SERIAL in rendered
+        assert "\\version-C2PA331741" in rendered
+        assert self.SERIAL not in rendered
+
+    def test_a_short_serial_is_stated_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(c2pa_module, "credential_serial", lambda *a, **k: "99")
+        qmd = self._project(tmp_path)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
+
+        assert "\\version-C2PA99" in rendered
 
     def test_a_signed_document_without_a_readable_certificate_states_no_number(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -511,8 +522,8 @@ class TestVersionMarkSignature:
 
         rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
 
-        assert "C2PA" in rendered
-        assert "C2PA\\ " not in rendered
+        assert "\\version-C2PA" in rendered
+        assert "\\version-C2PA9" not in rendered
 
     def test_a_mark_without_a_root_states_the_version_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

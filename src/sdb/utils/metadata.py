@@ -112,21 +112,24 @@ GENERATED_MACROS: Tuple[str, ...] = (
 )
 
 _VERSION_MARK_SIGNED_LINE = "C2PA"
+# The mark states a prefix of the serial, not the whole of it: a 48-digit value
+# runs past the page edge, and the prefix is what a reader matches by eye.
+_SERIAL_PREFIX_LENGTH = 6
 
 
 def _version_mark_contents(signed: bool, serial: str = "") -> str:
     """The text the margin mark rotates.
 
-    A signed document states the signing certificate's serial after the mark,
-    which is the value a verifier reports as ``cert_serial_number``. A reader
-    can hold the document beside that report and see the two agree, without
-    trusting the document's own word for it.
+    The mark is one chain: the revision the render used, then the signature's
+    certificate serial as a suffix, which is the value a verifier reports as
+    ``cert_serial_number``. A reader holds the document beside that report and
+    sees the two agree, without trusting the document's own word for it.
     """
     contents = "\\version"
     if signed:
-        contents += "\\quad " + _VERSION_MARK_SIGNED_LINE
+        contents += "-" + _VERSION_MARK_SIGNED_LINE
         if serial:
-            contents += "\\ " + serial
+            contents += serial[:_SERIAL_PREFIX_LENGTH]
     return contents
 
 
