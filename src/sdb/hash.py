@@ -104,9 +104,13 @@ class HashManager:
 
         # The claim a signature is built from sits beside the document rather
         # than in its graph. It is tracked source that states what the artifact
-        # asserts, so a change to it is a change to the artifact.
-        claim = file_path.parent / f"{file_path.stem}.c2pa_manifest.json"
-        if claim.is_file():
+        # asserts, so it belongs in the key of a document the build signs. For
+        # any other document the file is inert, and hashing it would let a stray
+        # manifest decide when that document renders.
+        from sdb.utils import c2pa
+
+        if c2pa.declared_signed(file_path, docs_root):
+            claim = file_path.parent / f"{file_path.stem}.c2pa_manifest.json"
             visited.add(claim.resolve())
 
         hasher = hashlib.sha256()

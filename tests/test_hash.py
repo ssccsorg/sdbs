@@ -53,16 +53,39 @@ def _key(document: Path) -> str:
 
 
 class TestSourceIsInTheKey:
-    def test_a_claim_beside_the_document_is_hashed(self, document: Path) -> None:
+    @staticmethod
+    def _claim(document: Path, *, signed: bool = True) -> Path:
+        (document.parent / "build.yml").write_text(
+            f"target_config:\n  doc:\n    c2pa: {'true' if signed else 'false'}\n",
+            encoding="utf-8",
+        )
         claim = document.with_name(f"{document.stem}.c2pa_manifest.json")
-        claim.write_text('{"assertions": [{"label": "a"}]}', encoding="utf-8")
+        claim.write_text('{"assertions": []}', encoding="utf-8")
+        return claim
+
+    def test_a_claim_beside_a_signed_document_is_hashed(
+        self, document: Path
+    ) -> None:
+        claim = self._claim(document)
         before = _key(document)
 
         claim.write_text('{"assertions": [{"label": "b"}]}', encoding="utf-8")
 
         assert _key(document) != before
 
+    def test_a_claim_beside_an_unsigned_document_is_not(
+        self, document: Path
+    ) -> None:
+        """A manifest cannot decide when a document signing never touches renders."""
+        claim = self._claim(document, signed=False)
+        before = _key(document)
+
+        claim.write_text('{"assertions": [{"label": "b"}]}', encoding="utf-8")
+
+        assert _key(document) == before
+
     def test_another_documents_claim_is_not(self, document: Path) -> None:
+        self._claim(document)
         before = _key(document)
 
         (document.parent / "other.c2pa_manifest.json").write_text(

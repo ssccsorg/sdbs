@@ -736,3 +736,48 @@ class TestSignRendered:
 
         assert result == primary
         assert signed == [primary]
+
+
+class TestUnsignedTargetsIgnoreSigning:
+    """A document whose target is not signed must not depend on the signing path."""
+
+    def test_a_cached_artifact_is_not_checked_for_a_manifest(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        cached = tmp_path / "cached.pdf"
+        cached.write_bytes(b"%PDF")
+        output = tmp_path / "doc.pdf"
+        checked: list[Path] = []
+
+        monkeypatch.setattr(
+            build, "compute_quarto_file_hash_with_deps", lambda *a, **k: "h"
+        )
+        monkeypatch.setattr(build, "find_cached_artifact", lambda *a, **k: cached)
+        monkeypatch.setattr(build, "get_format_output_path", lambda *a, **k: output)
+        monkeypatch.setattr(
+            build,
+            "_signature_is_present",
+            lambda path: checked.append(path) or False,
+        )
+
+        served = build.should_render_format(
+            tmp_path / "doc.qmd", "pdf", "doc", tmp_path, {"c2pa": False}
+        )
+
+        assert served is False
+        assert checked == []
+
+    def test_no_signature_is_generated_for_an_unsigned_format(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        monkeypatch.setattr(build, "get_enabled_handlers", lambda config: [])
+        monkeypatch.setattr(build, "get_signing_handlers", lambda fmt, config: [])
+
+        artifacts, signatures = build.generate_artifacts(
+            tmp_path / "doc.qmd", {"pdf": primary}, {"c2pa": False}, tmp_path, "doc"
+        )
+
+        assert signatures == {}
+        assert artifacts == {"pdf": {}}
