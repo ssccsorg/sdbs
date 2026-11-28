@@ -196,6 +196,32 @@ class TestTheSignatureMark:
             "https%3A%2F%2Fdocs.example.org%2Fsub%2Fdoc.pdf"
         )
 
+    def test_the_root_quarto_reports_supplies_the_site_url(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A single-file render runs in the document's directory, so the root
+        has to come from QUARTO_PROJECT_ROOT. The nearer configuration is there
+        to be chosen only by a run that ignores the root Quarto reported."""
+        project = _project(tmp_path)
+        (project / "_quarto-website.yml").write_text(
+            "website:\n  site-url: https://docs.example.org\n", encoding="utf-8"
+        )
+        (project / "sub" / "_quarto.yml").write_text(
+            "project:\n  type: website\n", encoding="utf-8"
+        )
+        (project / "sub" / "_quarto-website.yml").write_text(
+            "website:\n  site-url: https://nested.example.org\n", encoding="utf-8"
+        )
+        _record(project)
+        _environment(monkeypatch, QUARTO_PROJECT_ROOT=str(project))
+
+        signed = _entries(_signed_items(monkeypatch, project), "html")
+
+        assert signed[0]["link"] == (
+            "https://c2paviewer.com/?url="
+            "https%3A%2F%2Fdocs.example.org%2Fsub%2Fdoc.pdf"
+        )
+
     def test_the_pdf_grid_does_not_restate_the_signature(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
