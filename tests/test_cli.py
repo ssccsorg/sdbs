@@ -598,6 +598,59 @@ class TestBuildArticle:
         assert code == 1
         mock_assemble.assert_not_called()
 
+    def test_a_configured_signature_follows_the_render(
+        self, tmp_path: Path
+    ) -> None:
+        """A distribution carries the rendered file, so it is signed first."""
+        docs_root = self._docs(tmp_path)
+        config = {"map": {"qmd": "map.qmd", "c2pa": True}}
+        order: list[str] = []
+        with (
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", config),
+            patch("sdb.cli.build_module.BUILD_FUNCTIONS", {"map": lambda: True}),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch("sdb.cli.build_module.run_pre_build_sequence"),
+            patch(
+                "sdb.utils.quick_render.render_qmd",
+                side_effect=lambda *args, **kwargs: order.append("render") or True,
+            ),
+            patch(
+                "sdb.cli.build_module.sign_rendered",
+                side_effect=lambda *args, **kwargs: order.append("sign"),
+            ) as mock_sign,
+            patch("sdb.utils.quick_render.article_artifacts", return_value=1),
+        ):
+            code = _run_main(["build", str(docs_root), "--article"])
+        assert code == 0
+        assert order == ["render", "sign"]
+        assert mock_sign.call_args.args[:2] == (docs_root / "map.qmd", "pdf")
+
+    def test_a_signature_that_cannot_be_made_assembles_nothing(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        """An unsigned document is not published under a signed configuration."""
+        docs_root = self._docs(tmp_path)
+        config = {"map": {"qmd": "map.qmd", "c2pa": True}}
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", config),
+            patch("sdb.cli.build_module.BUILD_FUNCTIONS", {"map": lambda: True}),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch("sdb.cli.build_module.run_pre_build_sequence"),
+            patch("sdb.utils.quick_render.render_qmd", return_value=True),
+            patch(
+                "sdb.cli.build_module.sign_rendered",
+                side_effect=RuntimeError("no credential"),
+            ),
+            patch("sdb.utils.quick_render.article_artifacts") as mock_assemble,
+        ):
+            code = _run_main(["build", str(docs_root), "--article"])
+        assert code == 1
+        mock_assemble.assert_not_called()
+        assert "no credential" in caplog.text
+
     def test_website_and_article_are_mutually_exclusive(
         self, tmp_path: Path, capsys
     ) -> None:

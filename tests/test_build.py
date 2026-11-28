@@ -657,3 +657,62 @@ class TestArtifactsAreSeparated:
             build.generate_artifacts(
                 tmp_path / "doc.qmd", {"pdf": primary}, config, tmp_path, "doc"
             )
+
+
+class TestSignRendered:
+    """A document that publishes elsewhere is signed before it is collected."""
+
+    @staticmethod
+    def _handler(monkeypatch) -> C2PAArtifactHandler:
+        handler = C2PAArtifactHandler()
+        monkeypatch.setattr(
+            build,
+            "get_signing_handlers",
+            lambda fmt, config: [handler] if fmt == "pdf" else [],
+        )
+        monkeypatch.setattr(build, "get_enabled_handlers", lambda config: [handler])
+        return handler
+
+    def test_a_target_that_asks_for_no_signature_is_left_alone(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        monkeypatch.setattr(build, "get_signing_handlers", lambda fmt, config: [])
+
+        assert (
+            build.sign_rendered(tmp_path / "doc.qmd", "pdf", {}, tmp_path, "doc")
+            is None
+        )
+
+    def test_a_render_that_produced_nothing_is_named(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        self._handler(monkeypatch)
+
+        with pytest.raises(FileNotFoundError) as exc:
+            build.sign_rendered(
+                tmp_path / "doc.qmd", "pdf", {"c2pa": True}, tmp_path, "doc"
+            )
+        assert "doc.pdf" in str(exc.value)
+
+    def test_the_rendered_file_is_the_one_signed(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        handler = self._handler(monkeypatch)
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        signed: list[Path] = []
+
+        def generate(*args, **kwargs):
+            signed.append(args[2])
+            return args[2]
+
+        monkeypatch.setattr(handler, "generate", generate)
+
+        result = build.sign_rendered(
+            tmp_path / "doc.qmd", "pdf", {"c2pa": True}, tmp_path, "doc"
+        )
+
+        assert result == primary
+        assert signed == [primary]

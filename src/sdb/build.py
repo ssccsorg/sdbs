@@ -1043,6 +1043,32 @@ def generate_artifacts(
     return linked_artifacts, signatures
 
 
+def sign_rendered(
+    document: Path,
+    fmt: str,
+    config: Dict[str, Any],
+    docs_root: Path,
+    target: str,
+) -> Optional[Path]:
+    """Sign the file a document rendered to, when the target asks for it.
+
+    A distribution carries this file to the channel, so the signature has to be
+    in it before the collection and not after. Returns the signed path, or None
+    when the target asks for no signature.
+    """
+    if not get_signing_handlers(fmt, config):
+        return None
+    rendered = document.with_suffix(f".{format_to_extension(fmt)}")
+    if not rendered.is_file():
+        raise FileNotFoundError(
+            f"{document.name} rendered no {rendered.name} to sign"
+        )
+    _, signatures = generate_artifacts(
+        document, {fmt: rendered}, config, docs_root, target
+    )
+    return signatures.get(fmt)
+
+
 # ---------------------------------------------------------------------------
 # Core build function
 # ---------------------------------------------------------------------------
