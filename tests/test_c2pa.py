@@ -266,6 +266,48 @@ class TestValidation:
         assert report["timestamp"] == ""
 
 
+class TestCredentialSerial:
+    """The serial a document states is the one a verifier reports."""
+
+    def _cert(self, tmp_path: Path) -> Path:
+        cert = tmp_path / "chain.pem"
+        cert.write_text("-----BEGIN CERTIFICATE-----\n...\n", encoding="utf-8")
+        return cert
+
+    def test_the_serial_is_reported_in_decimal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """c2patool answers cert_serial_number in decimal and openssl in hex."""
+        cert = self._cert(tmp_path)
+        monkeypatch.setattr(
+            c2pa.subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(
+                a, 0, "serial=3A1BCAD592760923E9D3F676EE22AECB61E7125D\n", ""
+            ),
+        )
+
+        assert c2pa.credential_serial({"C2PA_CERT": str(cert)}) == (
+            "331741254184725552761002347532885476750882443869"
+        )
+
+    def test_no_certificate_configures_no_serial(self) -> None:
+        assert c2pa.credential_serial({}) == ""
+        assert c2pa.credential_serial({"C2PA_CERT": "/nonexistent"}) == ""
+
+    def test_a_certificate_that_cannot_be_read_states_no_serial(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cert = self._cert(tmp_path)
+        monkeypatch.setattr(
+            c2pa.subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "bad"),
+        )
+
+        assert c2pa.credential_serial({"C2PA_CERT": str(cert)}) == ""
+
+
 class TestSignerArgs:
     def test_only_the_signer_path_is_passed_to_the_tool(self) -> None:
         """c2patool has no flag for a time stamp authority."""

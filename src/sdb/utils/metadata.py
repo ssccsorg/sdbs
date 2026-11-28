@@ -76,6 +76,7 @@ from urllib.parse import urlparse
 
 import yaml
 
+from sdb.utils import c2pa
 from sdb.utils.latest import matches_exclude
 
 logger = logging.getLogger(__name__)
@@ -110,22 +111,50 @@ GENERATED_MACROS: Tuple[str, ...] = (
     "filehash",
 )
 
-_VERSION_MARK_BLOCK = (
-    "\n"
-    "\\usepackage{xcolor}\n"
-    "\\usepackage{graphicx}\n"
-    "\\usepackage{background}\n"
-    "\\backgroundsetup{\n"
-    "    contents={\\rotatebox{90}{\\ttfamily\\color{lightgray}\\version}},\n"
-    "        angle=0,\n"
-    "        scale=1,\n"
-    "        opacity=1,\n"
-    "        position=current page.east,\n"
-    "        vshift=0pt,\n"
-    "        hshift=-20pt\n"
-    "}\n"
-    "\n"
-)
+_VERSION_MARK_SIGNED_LINE = "C2PA"
+
+
+def _version_mark_contents(signed: bool, serial: str = "") -> str:
+    """The text the margin mark rotates.
+
+    A signed document states the signing certificate's serial after the mark,
+    which is the value a verifier reports as ``cert_serial_number``. A reader
+    can hold the document beside that report and see the two agree, without
+    trusting the document's own word for it.
+    """
+    contents = "\\version"
+    if signed:
+        contents += "\\quad " + _VERSION_MARK_SIGNED_LINE
+        if serial:
+            contents += "\\ " + serial
+    return contents
+
+
+def _version_mark_block(signed: bool, serial: str = "") -> str:
+    """The margin mark, extended when the document is signed.
+
+    The mark states the revision the render used, and a signed document adds
+    the certificate it is signed with. It stays one line because the mark is
+    anchored to the page edge, where a second row would be placed outside it.
+    """
+    return (
+        "\n"
+        "\\usepackage{xcolor}\n"
+        "\\usepackage{graphicx}\n"
+        "\\usepackage{background}\n"
+        "\\backgroundsetup{\n"
+        "    contents={\\rotatebox{90}{\\ttfamily\\color{lightgray}"
+        + _version_mark_contents(signed, serial)
+        + "}},\n"
+        "        angle=0,\n"
+        "        scale=1,\n"
+        "        opacity=1,\n"
+        "        position=current page.east,\n"
+        "        vshift=0pt,\n"
+        "        hshift=-20pt\n"
+        "}\n"
+        "\n"
+    )
 
 
 def _read_text(path: Path) -> str:
@@ -859,7 +888,9 @@ def _first_affiliation(author: Dict[str, Any]) -> Dict[str, Any]:
     return {}
 
 
-def render_metadata_tex(merged: Dict[str, Any], qmd_path: Path) -> str:
+def render_metadata_tex(
+    merged: Dict[str, Any], qmd_path: Path, root: Optional[Path] = None
+) -> str:
     """Render the macro declarations a document's version and title page need.
 
     The version string carries the document hash, so the stamp identifies
@@ -897,9 +928,30 @@ def render_metadata_tex(merged: Dict[str, Any], qmd_path: Path) -> str:
     lines.append(f"\\newcommand{{\\filehash}}{{{file_hash}}}\n")
 
     if merged.get("version-mark"):
-        lines.append(_VERSION_MARK_BLOCK)
+        signed = root is not None and c2pa.declared_signed(qmd_path, root)
+        serial = c2pa.credential_serial() if signed else ""
+        lines.append(_version_mark_block(signed, serial))
 
     return "".join(lines)
+
+
+def _version_mark_inputs(
+    merged: Dict[str, Any], qmd: Path, root: Path
+) -> List[Path]:
+    """The files a version mark depends on beyond the document itself.
+
+    The mark states whether the document is signed, which is decided by
+    ``build.yml`` and by the manifest beside the document. Without these the
+    generated file would look current after either one changed, and the mark
+    would go on describing the previous state.
+    """
+    if not merged.get("version-mark"):
+        return []
+    candidates = [
+        root / "build.yml",
+        qmd.parent / f"{qmd.stem}.c2pa_manifest.json",
+    ]
+    return [path for path in candidates if path.is_file()]
 
 
 def _display(path: Path, root: Path) -> str:
@@ -965,6 +1017,27 @@ def _newest_mtime(paths: List[Path]) -> float:
         except OSError:
             continue
     return max(stamps) if stamps else 0.0
+
+
+def _version_mark_matches(
+    target: Path, merged: Dict[str, Any], signed: bool, serial: str
+) -> bool:
+    """Whether a generated file already states the mark as it stands.
+
+    A file's age cannot say whether the block beside it is the one this version
+    writes, and the serial is not in any input a timestamp could cover, so the
+    text is compared instead. A file that carries no contract is not this step's
+    to judge, so it counts as matching and is left as it is.
+    """
+    if not merged.get("version-mark"):
+        return True
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    if "\\newcommand{\\version}" not in text:
+        return True
+    return _version_mark_contents(signed, serial) in text
 
 
 def _is_stale(target: Path, inputs: List[Path]) -> bool:
@@ -1140,7 +1213,14 @@ def _generate(root: Path, qmds: Iterable[Path]) -> bool:
             claimed[target] = qmd
 
             inputs = [qmd] + sources
-            if not _is_stale(target, inputs):
+            inputs.extend(_version_mark_inputs(merged, qmd, root))
+            signed = bool(merged.get("version-mark")) and c2pa.declared_signed(
+                qmd, root
+            )
+            serial = c2pa.credential_serial() if signed else ""
+            if not _is_stale(target, inputs) and _version_mark_matches(
+                target, merged, signed, serial
+            ):
                 continue
             if not policy.may_repair(CASE_METADATA_FILE):
                 if policy.is_enabled(CASE_METADATA_FILE):
@@ -1154,7 +1234,9 @@ def _generate(root: Path, qmds: Iterable[Path]) -> bool:
 
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(render_metadata_tex(merged, qmd), encoding="utf-8")
+                target.write_text(
+                    render_metadata_tex(merged, qmd, root), encoding="utf-8"
+                )
             except OSError as exc:
                 logger.warning("Metadata: could not write %s: %s", target, exc)
                 continue

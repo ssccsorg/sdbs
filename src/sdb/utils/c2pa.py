@@ -18,12 +18,16 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import yaml
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +59,90 @@ BUILD_SOURCE_LABEL = "org.ssccs.build.source"
 
 class C2PAError(RuntimeError):
     """Signing could not produce a validated manifest."""
+
+
+def target_name(qmd_path: Path, root: Path) -> str:
+    """The name ``build.yml`` keys this document's target by.
+
+    Mirrors ``ConfigManager.discover_quarto_targets``: the path below the root,
+    the extension dropped, the separators turned into dashes.
+
+    The title-meta include carries the same rule because it runs in a render,
+    where sdb need not be importable. A change here belongs there too.
+    """
+    try:
+        rel = Path(qmd_path).resolve().relative_to(Path(root).resolve())
+    except ValueError:
+        return ""
+    parts = list(rel.parts)
+    parts[-1] = Path(parts[-1]).stem
+    name = "-".join(parts).lower()
+    name = re.sub(r"[^a-z0-9_-]", "", name)
+    return re.sub(r"-+", "-", name).strip("-")
+
+
+def credential_serial(environ: Optional[Dict[str, str]] = None) -> str:
+    """The signing certificate's serial number, as a verifier reports it.
+
+    c2patool answers ``cert_serial_number`` in decimal and prints the chain with
+    ``--certs``, so a value stated on the document can be compared against
+    either side. The certificate is the one named by ``C2PA_CERT``, which is
+    also where ``scripts/c2pa-signer`` finds it.
+
+    Returns an empty string when the certificate cannot be read, so a mark
+    states what something confirms rather than a number of its own.
+    """
+    env = os.environ if environ is None else environ
+    path = (env.get("C2PA_CERT") or "").strip()
+    if not path or not Path(path).is_file():
+        return ""
+    return _serial_of(path)
+
+
+@lru_cache(maxsize=8)
+def _serial_of(path: str) -> str:
+    openssl = shutil.which("openssl")
+    if not openssl:
+        return ""
+    try:
+        result = subprocess.run(
+            [openssl, "x509", "-in", path, "-noout", "-serial"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    _, _, value = result.stdout.strip().partition("=")
+    try:
+        return str(int(value, 16))
+    except ValueError:
+        return ""
+
+
+def declared_signed(qmd_path: Path, root: Path) -> bool:
+    """Whether the configuration says this document's build signs it.
+
+    Two conditions, both from tracked files: the target enables c2pa, and the
+    manifest the claim is built from sits beside the document. The build fails
+    when signing is enabled and that manifest is absent, so a document this
+    answers yes for is one the build will not publish unsigned.
+    """
+    qmd_path = Path(qmd_path)
+    if not (qmd_path.parent / f"{qmd_path.stem}.c2pa_manifest.json").is_file():
+        return False
+    build_yml = Path(root) / "build.yml"
+    try:
+        config = yaml.safe_load(build_yml.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False
+    if not isinstance(config, dict):
+        return False
+    targets = config.get("target_config")
+    if not isinstance(targets, dict):
+        return False
+    entry = targets.get(target_name(qmd_path, root))
+    return bool(isinstance(entry, dict) and entry.get("c2pa"))
 
 
 @dataclass
