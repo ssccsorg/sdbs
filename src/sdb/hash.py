@@ -14,6 +14,24 @@ from .quarto import QuartoInspector
 logger = logging.getLogger(__name__)
 
 
+# The build time the generated metadata states is not part of what a render
+# produces: a cached artifact keeps the value it was rendered with, and the key
+# that decides which artifact to reuse must not change on every run.
+_BUILD_TIME = re.compile(r"\\newcommand\{\\timestamp\}\{[^}]*\}\n?")
+
+
+def _input_digest(path: Path) -> str:
+    """The digest a render key uses for one input."""
+    if not path.name.endswith("_metadata.tex"):
+        return HashManager.compute_file_hash(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return HashManager.compute_file_hash(path)
+    stable = _BUILD_TIME.sub("", text)
+    return hashlib.sha256(stable.encode("utf-8")).hexdigest()
+
+
 class HashManager:
     """File hashing and QMD dependency graph computation."""
 
@@ -121,7 +139,7 @@ class HashManager:
         hasher.update(file_path.suffix.encode("utf-8"))
         for dep in sorted(visited, key=str):
             try:
-                dep_hash = HashManager.compute_file_hash(dep)
+                dep_hash = _input_digest(dep)
                 hasher.update(dep_hash.encode("utf-8"))
             except FileNotFoundError:
                 hasher.update(b"<missing>")

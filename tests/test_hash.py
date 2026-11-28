@@ -71,18 +71,51 @@ class TestClaimIsInTheKey:
 
 
 class TestGeneratedMetadataIsInTheKey:
-    def test_the_metadata_the_document_inputs_is_hashed(
-        self, document: Path
-    ) -> None:
+    def _with_metadata(self, document: Path, text: str) -> None:
         metadata = document.parent / "_files" / "doc_metadata.tex"
-        metadata.parent.mkdir()
-        metadata.write_text("\\newcommand{\\version}{one}", encoding="utf-8")
+        metadata.parent.mkdir(exist_ok=True)
+        metadata.write_text(text, encoding="utf-8")
         document.write_text(
             "---\ntitle: T\n---\n\n\\input{./_files/doc_metadata.tex}\n",
             encoding="utf-8",
         )
+
+    def test_the_metadata_the_document_inputs_is_hashed(
+        self, document: Path
+    ) -> None:
+        self._with_metadata(document, "\\newcommand{\\version}{one}")
         before = _key(document)
 
-        metadata.write_text("\\newcommand{\\version}{two}", encoding="utf-8")
+        self._with_metadata(document, "\\newcommand{\\version}{two}")
+
+        assert _key(document) != before
+
+    def test_the_build_time_is_not(self, document: Path) -> None:
+        """A new build time would otherwise make every key new."""
+        self._with_metadata(
+            document,
+            "\\newcommand{\\version}{one}\n"
+            "\\newcommand{\\timestamp}{2026-11-28 04:00:00}\n",
+        )
+        before = _key(document)
+
+        self._with_metadata(
+            document,
+            "\\newcommand{\\version}{one}\n"
+            "\\newcommand{\\timestamp}{2026-11-29 09:30:00}\n",
+        )
+
+        assert _key(document) == before
+
+    def test_the_signature_serial_is(self, document: Path) -> None:
+        """The mark's serial changes the page, so it changes the key too."""
+        self._with_metadata(
+            document, "\\newcommand{\\version}{one-C2PA331741}\n"
+        )
+        before = _key(document)
+
+        self._with_metadata(
+            document, "\\newcommand{\\version}{one-C2PA998877}\n"
+        )
 
         assert _key(document) != before
