@@ -243,6 +243,8 @@ A target whose configuration sets `c2pa: true` is signed after it renders, and a
 
 What the signature asserts comes from a tracked source beside the document, `<stem>.c2pa_manifest.json`. It declares the assertions and nothing else: the credentials, the algorithm, and the timestamp authority belong to the build environment, and the loader refuses a manifest that carries them.
 
+A signature without a time stamp expires with its certificate. `C2PA_TSA_URL` adds an RFC 3161 time stamp, and free authorities answer publicly: `http://timestamp.digicert.com`, `http://timestamp.sectigo.com`, and `https://freetsa.org/tsr`. `c2patool` has no flag for one, so the URL reaches the signer through the environment and is answered in its `--signer-info`; a build that asks for a time stamp and does not receive a validated one fails.
+
 ### Credentials
 
 `C2PA_SIGNER_PATH` names a program that signs claim bytes. This is the arrangement to use: the private key stays inside that program, so it never enters the build environment and never reaches `c2patool`. `scripts/c2pa-signer` implements the protocol, reading `C2PA_KEY` and `C2PA_CERT`. The alternative, `C2PA_SIGN_CERT` and `C2PA_PRIVATE_KEY` in the environment, exists for development.
@@ -255,6 +257,8 @@ What the signature asserts comes from a tracked source beside the document, `<st
 | `C2PATOOL` | The binary to use when `c2patool` is not the one on `PATH` |
 | `C2PA_TSA_URL` | Time stamp authority, so a signature outlives its certificate |
 | `C2PA_REQUIRE_TRUST` | Fail a signature whose credential is not on a trust list |
+
+A build states its signature as it is. A locally issued certificate produces `Valid` with `signingCredential.untrusted`, never `Trusted`, because that state requires a certificate chaining to the C2PA trust list and the list admits certificate authorities.
 
 `c2patool` 0.29.0 or newer is required. PDF manifest writing landed in c2pa 0.92.0, and 0.29.0 is the first `c2patool` release that carries it; an older tool answers `type is unsupported` for every PDF.
 

@@ -143,6 +143,7 @@ class C2PAArtifactHandler(LinkedArtifactHandler):
         logger.info(
             f"Signed {signature.path.name} ({signature.describe()}), "
             f"sha256 {signature.sha256[:16]}"
+            + (f", timestamped {signature.timestamp}" if signature.timestamp else "")
         )
         # The signed document is the artifact, so the signature travels with it
         # and the recorded binding points at it rather than at a sidecar.

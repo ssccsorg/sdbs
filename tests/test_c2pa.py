@@ -165,15 +165,29 @@ class TestBuildDefinition:
 
 class TestValidation:
     @staticmethod
-    def _report(tmp_path: Path, state: str, failures: list[str]) -> Path:
-        script = tmp_path / "c2patool"
+    def _report(
+        tmp_path: Path,
+        state: str,
+        failures: list[str],
+        successes: list[str] | None = None,
+        time: str | None = None,
+    ) -> Path:
+        info = {"issuer": "SSCCS.org"}
+        if time:
+            info["time"] = time
         body = json.dumps(
             {
                 "validation_state": state,
-                "validation_results": {"activeManifest": {"failure": [{"code": c} for c in failures]}},
-                "manifests": {"urn:c2pa:x": {"signature_info": {"issuer": "SSCCS.org"}}},
+                "validation_results": {
+                    "activeManifest": {
+                        "failure": [{"code": c} for c in failures],
+                        "success": [{"code": c} for c in (successes or [])],
+                    }
+                },
+                "manifests": {"urn:c2pa:x": {"signature_info": info}},
             }
         )
+        script = tmp_path / "c2patool"
         script.write_text(f"#!/bin/sh\ncat <<'REPORT'\n{body}\nREPORT\n", encoding="utf-8")
         script.chmod(0o755)
         return script
@@ -215,6 +229,57 @@ class TestValidation:
         tool = self._report(tmp_path, "Invalid", [])
         with pytest.raises(c2pa.C2PAError):
             c2pa._validate(tool, tmp_path / "a.pdf", "a.pdf", c2pa.SigningConfig())
+
+    def test_the_time_stamp_is_reported(self, tmp_path: Path) -> None:
+        tool = self._report(
+            tmp_path,
+            "Valid",
+            ["signingCredential.untrusted"],
+            successes=["timeStamp.validated"],
+            time="2026-11-28T01:53:32+00:00",
+        )
+        config = c2pa.SigningConfig(tsa_url="http://timestamp.digicert.com")
+
+        report = c2pa._validate(tool, tmp_path / "a.pdf", "a.pdf", config)
+
+        assert report["timestamp"] == "2026-11-28T01:53:32+00:00"
+
+    def test_a_requested_time_stamp_that_is_absent_fails(
+        self, tmp_path: Path
+    ) -> None:
+        """A signer that ignored the request leaves a claim that expires with
+        its certificate, so it must not pass as signed."""
+        tool = self._report(tmp_path, "Valid", ["signingCredential.untrusted"])
+        config = c2pa.SigningConfig(tsa_url="http://timestamp.digicert.com")
+
+        with pytest.raises(c2pa.C2PAError) as exc:
+            c2pa._validate(tool, tmp_path / "a.pdf", "a.pdf", config)
+        assert "time stamp" in str(exc.value)
+
+    def test_no_time_stamp_is_required_when_none_is_configured(
+        self, tmp_path: Path
+    ) -> None:
+        tool = self._report(tmp_path, "Valid", ["signingCredential.untrusted"])
+
+        report = c2pa._validate(tool, tmp_path / "a.pdf", "a.pdf", c2pa.SigningConfig())
+
+        assert report["timestamp"] == ""
+
+
+class TestSignerArgs:
+    def test_only_the_signer_path_is_passed_to_the_tool(self) -> None:
+        """c2patool has no flag for a time stamp authority."""
+        config = c2pa.SigningConfig(
+            signer_path="/usr/local/bin/signer",
+            tsa_url="http://timestamp.digicert.com",
+        )
+
+        args = c2pa._signer_args(config)
+
+        assert args == ["--signer-path", "/usr/local/bin/signer"]
+
+    def test_no_credential_path_yields_no_arguments(self) -> None:
+        assert c2pa._signer_args(c2pa.SigningConfig()) == []
 
 
 class TestHandler:

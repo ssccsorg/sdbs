@@ -11,7 +11,7 @@ Environment:
   C2PA_KEY   path to the EC P-256 private key (PEM). Required.
   C2PA_CERT  path to the signing certificate chain, leaf first (PEM). Required.
   C2PA_ALG   signing algorithm. Only es256 is implemented.
-  C2PA_TSA   time stamp authority URL. Optional.
+  C2PA_TSA_URL  time stamp authority URL. Optional.
 
 The chain must name one issuer and a different subject. c2pa disallows a
 self-signed CA certificate as the signer, so the leaf is issued by a CA that
@@ -108,7 +108,10 @@ def main(argv: list[str]) -> int:
 
     if "--signer-info" in argv:
         _check_key(key_path)
-        json.dump(_signer_info(alg, cert_path, os.environ.get("C2PA_TSA") or None), sys.stdout)
+        json.dump(
+            _signer_info(alg, cert_path, os.environ.get("C2PA_TSA_URL") or None),
+            sys.stdout,
+        )
         sys.stdout.write("\n")
         return 0
 

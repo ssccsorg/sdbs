@@ -96,6 +96,8 @@ class Signature:
     issuer: str
     validation_state: str
     trusted: bool
+    # The time a time stamp authority attested, when one was asked for.
+    timestamp: str = ""
 
     def describe(self) -> str:
         trust = "trusted" if self.trusted else "not on a trust list"
@@ -258,17 +260,19 @@ def sign_asset(
         issuer=report["issuer"],
         validation_state=report["validation_state"],
         trusted=report["trusted"],
+        timestamp=report["timestamp"],
     )
 
 
 def _signer_args(config: SigningConfig) -> List[str]:
+    # c2patool has no flag for a time stamp authority: the signer asks for one,
+    # so C2PA_TSA_URL reaches the signer through the environment it inherits and
+    # is answered in its --signer-info. _validate refuses a claim of one that
+    # the manifest does not carry, so a signer that ignores it cannot pass
+    # silently.
     args: List[str] = []
-    # A signing subprocess reads its own credentials from the environment it is
-    # started with, so the variables are passed through rather than dropped.
     if config.signer_path:
         args.extend(["--signer-path", config.signer_path])
-    if config.tsa_url:
-        args.extend(["--tsa-url", config.tsa_url])
     return args
 
 
@@ -284,12 +288,9 @@ def _validate(tool: str, asset: Path, name: str, config: SigningConfig) -> Dict[
         raise C2PAError(f"c2patool returned no readable report for {name}") from exc
 
     state = report.get("validation_state")
-    failures = [
-        code.get("code")
-        for code in report.get("validation_results", {})
-        .get("activeManifest", {})
-        .get("failure", [])
-    ]
+    results = report.get("validation_results", {}).get("activeManifest", {})
+    failures = [code.get("code") for code in results.get("failure", [])]
+    successes = [code.get("code") for code in results.get("success", [])]
 
     # An untrusted credential is the one finding a self-managed certificate is
     # expected to produce. It is reported, and refused only when the deployment
@@ -305,19 +306,30 @@ def _validate(tool: str, asset: Path, name: str, config: SigningConfig) -> Dict[
             "C2PA_REQUIRE_TRUST is set, so this build requires a certificate that "
             "chains to a C2PA trust anchor."
         )
+    # A time stamp outlives the certificate, which is the point of asking for
+    # one. A signer that ignored the request leaves a claim that expires with the
+    # certificate, so it is refused here rather than reported as signed.
+    if config.tsa_url and "timeStamp.validated" not in successes:
+        raise C2PAError(
+            f"{name} carries no validated time stamp, but C2PA_TSA_URL is set to "
+            f"{config.tsa_url}. The signer answers a time stamp authority in its "
+            "--signer-info; a signer that does not must be given one."
+        )
     if state not in {"Valid", "Trusted"}:
         raise C2PAError(f"{name} reported {state} with no failure recorded")
 
     issuer = ""
+    timestamp = ""
     manifests = report.get("manifests") or {}
     if manifests:
-        issuer = (next(iter(manifests.values())).get("signature_info") or {}).get(
-            "issuer", ""
-        )
+        info = next(iter(manifests.values())).get("signature_info") or {}
+        issuer = info.get("issuer", "")
+        timestamp = info.get("time", "") or ""
 
     return {
         "validation_state": state,
         "trusted": "signingCredential.untrusted" not in failures,
         "failures": failures,
         "issuer": issuer,
+        "timestamp": timestamp,
     }
