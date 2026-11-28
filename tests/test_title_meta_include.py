@@ -179,17 +179,17 @@ class TestTheSignatureMark:
         assert signed[0]["link"] == "https://c2pa.org"
         assert signed[0]["content_class"] == "bi bi-patch-check"
 
-    def test_a_recorded_signature_is_marked_in_the_pdf(
+    def test_the_pdf_grid_does_not_restate_the_signature(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The PDF grid has to carry the mark, or the artifact a reader
-        downloads states nothing."""
+        """A PDF states it on the version mark, which the grid would duplicate."""
         project = _project(tmp_path)
         _record(project)
 
         items = _signed_items(monkeypatch, project)
 
-        assert len(_entries(items, "pdf")) == 1
+        assert _entries(items, "html")
+        assert _entries(items, "pdf") == []
 
     def test_a_document_without_a_record_is_not_marked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
