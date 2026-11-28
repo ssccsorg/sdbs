@@ -255,7 +255,7 @@ A signature without a time stamp expires with its certificate. `C2PA_TSA_URL` ad
 
 ### Credentials
 
-`C2PA_SIGNER_PATH` names a program that signs claim bytes. This is the arrangement to use: the private key stays inside that program, so it never enters the build environment and never reaches `c2patool`. `scripts/c2pa-signer` implements the protocol, reading `C2PA_KEY` and `C2PA_CERT`. The alternative, `C2PA_SIGN_CERT` and `C2PA_PRIVATE_KEY` in the environment, exists for development.
+`C2PA_SIGNER_PATH` names a program that signs claim bytes. This is the arrangement to use: the private key stays inside that program, so it never enters the build environment and never reaches `c2patool`. `scripts/c2pa-signer` implements the protocol, reading `C2PA_KEY` and `C2PA_CERT`. The alternative, `C2PA_SIGN_CERT` and `C2PA_PRIVATE_KEY` in the environment, exists for development, and the build passes both to the tool in the definition it generates, so a signed file carries the named certificate rather than the tool's built-in test one. The image carries both scripts under `/usr/local/lib/sdbs/`, so a deployment names that path and mounts the key and chain read-only.
 
 | Variable | Meaning |
 |---|---|

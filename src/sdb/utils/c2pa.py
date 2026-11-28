@@ -83,14 +83,15 @@ def credential_serial(environ: Optional[Dict[str, str]] = None) -> str:
 
     c2patool answers ``cert_serial_number`` in decimal and prints the chain with
     ``--certs``, so a value stated on the document can be compared against
-    either side. The certificate is the one named by ``C2PA_CERT``, which is
-    also where ``scripts/c2pa-signer`` finds it.
+    The certificate is the one named by ``C2PA_CERT``, or by ``C2PA_SIGN_CERT``
+    when the inline credential is used, which is also where
+    ``scripts/c2pa-signer`` finds it.
 
     Returns an empty string when the certificate cannot be read, so a mark
     states what something confirms rather than a number of its own.
     """
     env = os.environ if environ is None else environ
-    path = (env.get("C2PA_CERT") or "").strip()
+    path = (env.get("C2PA_CERT") or env.get("C2PA_SIGN_CERT") or "").strip()
     if not path or not Path(path).is_file():
         return ""
     return _serial_of(path)
@@ -313,6 +314,28 @@ def build_definition(
     return definition
 
 
+def signing_definition(
+    config: SigningConfig,
+    title: str,
+    assertions: List[Dict[str, Any]],
+    claim_generator: str,
+    source: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """The definition the tool signs, with the credential that signs it.
+
+    A signer program receives the claim bytes, so its key never appears in this
+    file. The inline form names the certificate, the key, and the algorithm
+    here, which the tool reads from the definition. Without them it signs with
+    its built-in test certificate, a claim no deployment made.
+    """
+    definition = build_definition(title, assertions, claim_generator, source)
+    if not config.signer_path:
+        definition["sign_cert"] = config.sign_cert
+        definition["private_key"] = config.private_key
+        definition["alg"] = config.alg
+    return definition
+
+
 def sign_asset(
     asset_path: Path,
     assertions: List[Dict[str, Any]],
@@ -329,7 +352,7 @@ def sign_asset(
     validates, so a failed run leaves the unsigned document untouched rather
     than a half-signed one.
     """
-    definition = build_definition(title, assertions, claim_generator, source)
+    definition = signing_definition(config, title, assertions, claim_generator, source)
 
     with tempfile.TemporaryDirectory(prefix="sdb-c2pa-") as tmp:
         definition_path = Path(tmp) / "manifest.json"
@@ -352,7 +375,7 @@ def sign_asset(
             raise C2PAError(f"c2patool wrote no signed copy of {asset_path.name}")
 
         report = _validate(tool, signed, asset_path.name, config)
-        shutil.move(str(signed), str(asset_path))
+        _replace_with(signed, asset_path)
 
     return Signature(
         path=asset_path,
@@ -362,6 +385,23 @@ def sign_asset(
         trusted=report["trusted"],
         timestamp=report["timestamp"],
     )
+
+
+def _replace_with(source: Path, target: Path) -> None:
+    """Move *source* over *target* without exposing a partly written target.
+
+    The signed copy is built under the system temporary directory, which may be
+    another filesystem, so a plain move would truncate the target before the
+    copy finished. The copy lands beside the target and is renamed into place,
+    so the document a reader opens is either the old one or the signed one.
+    """
+    temporary = target.with_name(f".{target.name}.signed")
+    try:
+        shutil.copy2(source, temporary)
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _signer_args(config: SigningConfig) -> List[str]:

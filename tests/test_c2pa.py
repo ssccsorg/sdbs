@@ -307,6 +307,19 @@ class TestCredentialSerial:
 
         assert c2pa.credential_serial({"C2PA_CERT": str(cert)}) == ""
 
+    def test_the_inline_credential_states_its_serial(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Both credential arrangements reach the mark, so neither hides its serial."""
+        cert = self._cert(tmp_path)
+        monkeypatch.setattr(
+            c2pa.subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(a, 0, "serial=0F\n", ""),
+        )
+
+        assert c2pa.credential_serial({"C2PA_SIGN_CERT": str(cert)}) == "15"
+
 
 class TestSignerArgs:
     def test_only_the_signer_path_is_passed_to_the_tool(self) -> None:
@@ -495,3 +508,77 @@ class TestSignAsset:
         assert signature.trusted is False
         assert signature.issuer == "SSCCS.org"
         assert signature.sha256 == c2pa.file_digest(asset)
+
+
+class TestSigningDefinition:
+    """What the tool reads to sign, and where the credential goes."""
+
+    def test_a_signer_program_keeps_the_credential_out(self) -> None:
+        config = c2pa.SigningConfig(
+            signer_path="/usr/local/bin/signer",
+            sign_cert="/c.pem",
+            private_key="/k.pem",
+        )
+
+        definition = c2pa.signing_definition(config, "doc", [], "sdb")
+
+        assert "sign_cert" not in definition
+        assert "private_key" not in definition
+        assert "alg" not in definition
+
+    def test_an_inline_credential_reaches_the_definition(self) -> None:
+        config = c2pa.SigningConfig(
+            sign_cert="/c.pem", private_key="/k.pem", alg="es256"
+        )
+
+        definition = c2pa.signing_definition(config, "doc", [], "sdb")
+
+        assert definition["sign_cert"] == "/c.pem"
+        assert definition["private_key"] == "/k.pem"
+        assert definition["alg"] == "es256"
+
+    def test_the_source_record_survives_the_credential(self) -> None:
+        config = c2pa.SigningConfig(sign_cert="/c.pem", private_key="/k.pem")
+
+        definition = c2pa.signing_definition(
+            config, "doc", [], "sdb", {"path": "doc.qmd"}
+        )
+
+        labels = [assertion["label"] for assertion in definition["assertions"]]
+        assert labels == [c2pa.BUILD_SOURCE_LABEL]
+
+
+class TestSigningReplacesTheAsset:
+    """A failed copy must leave the document a reader opens untouched."""
+
+    @staticmethod
+    def _files(tmp_path: Path) -> tuple[Path, Path]:
+        target = tmp_path / "doc.pdf"
+        target.write_bytes(b"%PDF-original")
+        source = tmp_path / "signed.pdf"
+        source.write_bytes(b"%PDF-signed")
+        return source, target
+
+    def test_the_signed_copy_replaces_the_asset(self, tmp_path: Path) -> None:
+        source, target = self._files(tmp_path)
+
+        c2pa._replace_with(source, target)
+
+        assert target.read_bytes() == b"%PDF-signed"
+        assert not (tmp_path / ".doc.pdf.signed").exists()
+
+    def test_a_failed_copy_leaves_the_asset_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source, target = self._files(tmp_path)
+
+        def explode(*args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(c2pa.shutil, "copy2", explode)
+
+        with pytest.raises(OSError):
+            c2pa._replace_with(source, target)
+
+        assert target.read_bytes() == b"%PDF-original"
+        assert not (tmp_path / ".doc.pdf.signed").exists()

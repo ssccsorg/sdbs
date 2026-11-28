@@ -9,6 +9,7 @@ from typing import Set
 
 from .config import QUARTO_CONFIG_FILES
 from .quarto import QuartoInspector
+from sdb.utils import c2pa
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +108,6 @@ class HashManager:
         # asserts, so it belongs in the key of a document the build signs. For
         # any other document the file is inert, and hashing it would let a stray
         # manifest decide when that document renders.
-        from sdb.utils import c2pa
-
         if c2pa.declared_signed(file_path, docs_root):
             claim = file_path.parent / f"{file_path.stem}.c2pa_manifest.json"
             visited.add(claim.resolve())

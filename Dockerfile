@@ -39,6 +39,12 @@ RUN sed -i 's/archive.ubuntu.com/azure.archive.ubuntu.com/g' /etc/apt/sources.li
     && chmod +x /usr/local/bin/c2patool \
     && rm -rf /tmp/c2patool*
 
+# The programs a signed build reads its key through, and the one that creates an
+# identity for a run that has none. They live outside the Python package, so the
+# image carries them where C2PA_SIGNER_PATH can name them.
+COPY scripts/c2pa-signer scripts/c2pa-make-identity /usr/local/lib/sdbs/
+RUN chmod 0755 /usr/local/lib/sdbs/c2pa-signer /usr/local/lib/sdbs/c2pa-make-identity
+
 # Install binary
 RUN uv tool install rumdl
 
