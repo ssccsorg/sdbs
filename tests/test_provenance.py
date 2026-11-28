@@ -19,6 +19,13 @@ from sdb.utils import c2pa
 SERIAL = "331741254184725552761002347532885476750882443869"
 
 
+@pytest.fixture(autouse=True)
+def _signing_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A target that signs is one whose credential is set. The tests that
+    measure the missing credential take it away."""
+    monkeypatch.setenv("C2PA_SIGNER_PATH", "/usr/bin/c2pa-signer")
+
+
 def _project(
     tmp_path: Path, *, signed: bool = True, manifest: bool = True
 ) -> Path:
@@ -79,6 +86,36 @@ class TestWriteRecord:
         provenance.write_record(root / "doc.qmd", root)
 
         assert record.stat().st_mtime_ns == first
+
+    def test_a_target_without_a_credential_is_not_recorded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        """A mark states a signature, so it needs one that can be produced."""
+        monkeypatch.delenv("C2PA_SIGNER_PATH")
+        monkeypatch.delenv("C2PA_SIGN_CERT", raising=False)
+        monkeypatch.delenv("C2PA_PRIVATE_KEY", raising=False)
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: SERIAL)
+        root = _project(tmp_path)
+
+        with caplog.at_level("WARNING"):
+            assert provenance.write_record(root / "doc.qmd", root) is None
+
+        assert "no signing credential" in caplog.text
+        assert not provenance.record_path(root / "doc.qmd").exists()
+
+    def test_a_document_that_loses_its_credential_loses_its_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The record outlives neither the configuration nor the credential."""
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: SERIAL)
+        root = _project(tmp_path)
+        record = provenance.write_record(root / "doc.qmd", root)
+        assert record is not None
+
+        monkeypatch.delenv("C2PA_SIGNER_PATH")
+
+        assert provenance.write_record(root / "doc.qmd", root) is None
+        assert not record.exists()
 
     def test_a_changed_serial_rewrites_the_record(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

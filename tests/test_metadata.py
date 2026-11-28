@@ -466,6 +466,11 @@ class TestVersionMarkSignature:
 
     SERIAL = "331741254184725552761002347532885476750882443869"
 
+    @pytest.fixture(autouse=True)
+    def _credential(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A signing build holds a credential. A test may take it away."""
+        monkeypatch.setenv("C2PA_SIGNER_PATH", "/usr/bin/c2pa-signer")
+
     def _project(self, tmp_path: Path, *, signed: bool = True) -> Path:
         qmd = _write(tmp_path / "doc.qmd", "---\ntitle: T\n---\n")
         value = "true" if signed else "false"
@@ -524,6 +529,39 @@ class TestVersionMarkSignature:
 
         assert "\\version-C2PA" in rendered
         assert "\\version-C2PA9" not in rendered
+
+    def test_a_target_without_a_credential_states_the_version_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The build cannot produce the signature, so the page states none."""
+        monkeypatch.delenv("C2PA_SIGNER_PATH")
+        monkeypatch.delenv("C2PA_SIGN_CERT", raising=False)
+        monkeypatch.delenv("C2PA_PRIVATE_KEY", raising=False)
+        monkeypatch.setattr(
+            c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
+        )
+        qmd = self._project(tmp_path)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
+
+        assert "C2PA" not in rendered
+
+    def test_a_mark_that_lost_its_signature_is_rewritten(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A shorter mark is a different mark, so the file has to be rewritten."""
+        monkeypatch.setattr(
+            c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
+        )
+        qmd = self._project(tmp_path)
+        target = _write(
+            tmp_path / "_files" / "doc_metadata.tex",
+            render_metadata_tex({"version-mark": True}, qmd, tmp_path),
+        )
+
+        assert not metadata_module._version_mark_matches(
+            target, {"version-mark": True}, False, ""
+        )
 
     def test_a_mark_without_a_root_states_the_version_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

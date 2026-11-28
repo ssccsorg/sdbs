@@ -78,6 +78,16 @@ def target_name(qmd_path: Path, root: Path) -> str:
     return re.sub(r"-+", "-", name).strip("-")
 
 
+def credential_configured(environ: Optional[Dict[str, str]] = None) -> bool:
+    """Whether this environment holds a credential that can sign.
+
+    A mark that states a signature is written only when a signature can be
+    produced, so a build without a credential states the version and nothing
+    more.
+    """
+    return SigningConfig.from_env(environ).is_configured()
+
+
 def credential_serial(environ: Optional[Dict[str, str]] = None) -> str:
     """The signing certificate's serial number, as a verifier reports it.
 

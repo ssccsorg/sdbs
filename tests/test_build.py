@@ -87,6 +87,7 @@ class TestPrepareIsolatedDocs:
         written inside it or a site build loses the mark."""
         from sdb.utils import c2pa
 
+        monkeypatch.setenv("C2PA_SIGNER_PATH", "/usr/bin/c2pa-signer")
         monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: "331741")
         _copied_tree(tmp_path, _document())
         _write(

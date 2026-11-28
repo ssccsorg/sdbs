@@ -931,7 +931,13 @@ def render_metadata_tex(
     lines.append(f"\\newcommand{{\\filehash}}{{{file_hash}}}\n")
 
     if merged.get("version-mark"):
-        signed = root is not None and c2pa.declared_signed(qmd_path, root)
+        # The mark is a claim, so it is written only when the build can make it
+        # true: the target asks for a signature and a credential is present.
+        signed = (
+            root is not None
+            and c2pa.declared_signed(qmd_path, root)
+            and c2pa.credential_configured()
+        )
         serial = c2pa.credential_serial() if signed else ""
         lines.append(_version_mark_block(signed, serial))
 
@@ -1040,7 +1046,10 @@ def _version_mark_matches(
         return False
     if "\\newcommand{\\version}" not in text:
         return True
-    return _version_mark_contents(signed, serial) in text
+    # The terminator is part of the comparison, because the expected mark can be
+    # shorter than the one on disk. Without it a mark that lost its signature
+    # suffix would read as current and stay on the page.
+    return _version_mark_contents(signed, serial) + "}}," in text
 
 
 def _is_stale(target: Path, inputs: List[Path]) -> bool:
@@ -1221,8 +1230,10 @@ def _generate(root: Path, qmds: Iterable[Path]) -> bool:
 
             inputs = [qmd] + sources
             inputs.extend(_version_mark_inputs(merged, qmd, root))
-            signed = bool(merged.get("version-mark")) and c2pa.declared_signed(
-                qmd, root
+            signed = (
+                bool(merged.get("version-mark"))
+                and c2pa.declared_signed(qmd, root)
+                and c2pa.credential_configured()
             )
             serial = c2pa.credential_serial() if signed else ""
             if not _is_stale(target, inputs) and _version_mark_matches(

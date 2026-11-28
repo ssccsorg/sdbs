@@ -60,6 +60,15 @@ def write_record(document: Path, root: Path) -> Optional[Path]:
     if not c2pa.declared_signed(document, root):
         target.unlink(missing_ok=True)
         return None
+    if not c2pa.credential_configured():
+        target.unlink(missing_ok=True)
+        logger.warning(
+            "Provenance: %s is configured to sign, but no signing credential "
+            "is set, so no mark is recorded and the build cannot produce the "
+            "signature",
+            _display(document, root),
+        )
+        return None
     record = {
         "signed": True,
         "serial": c2pa.credential_serial(),
