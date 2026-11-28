@@ -127,7 +127,7 @@ The project that uses sdbs activates a plugin in `_deploy.yml` at its root:
 ```yaml
 deploy:
   - plugin: s3
-    documents: [pdf, c2pa]
+    documents: [pdf]
     options:
       bucket: example-private
       prefix: project/docs
@@ -136,7 +136,7 @@ deploy:
         domain: https://private.example.com
 ```
 
-An activation declares what it publishes in exactly one of two ways. `artifact` is a directory to upload, resolved against the directory holding `_deploy.yml`. `documents` is the list of extensions to select out of the build output, which is what a site build produces around a page: the selection takes `_site/**/*.pdf` and `_site/**/*.c2pa`, and skips any path inside a page's asset directory (`site_libs/`, `*_files/`), since a document that lands there belongs to the page rather than to the channel. `source` names that build output when it is not `_site`.
+An activation declares what it publishes in exactly one of two ways. `artifact` is a directory to upload, resolved against the directory holding `_deploy.yml`. `documents` is the list of extensions to select out of the build output, which is what a site build produces around a page: the selection takes `_site/**/*.pdf` and skips any path inside a page's asset directory (`site_libs/`, `*_files/`), since a document that lands there belongs to the page rather than to the channel. A signature is embedded in the PDF, so the PDF is the whole document a channel carries and no sidecar is selected beside it. `source` names that build output when it is not `_site`.
 
 The engine composes the selection, not the project. It copies the selected documents into a directory it owns, hands that directory to the plugin as the artifact, and removes it when the activation finishes. The render owns the build output, and a deploy container mounts the tree read-only, so nothing is written back into the project or left behind by a deploy.
 
