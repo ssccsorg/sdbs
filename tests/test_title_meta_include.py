@@ -176,8 +176,25 @@ class TestTheSignatureMark:
 
         assert len(signed) == 1
         assert signed[0]["content"] == "C2PA331741"
-        assert signed[0]["link"] == "https://c2pa.org"
+        assert signed[0]["link"] == "https://c2paviewer.com/"
         assert signed[0]["content_class"] == "bi bi-shield-check"
+
+    def test_the_mark_hands_the_viewer_this_documents_pdf(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The manifest sits in the PDF, so the viewer is given that address."""
+        project = _project(tmp_path)
+        (project / "_quarto-website.yml").write_text(
+            "website:\n  site-url: https://docs.example.org\n", encoding="utf-8"
+        )
+        _record(project)
+
+        signed = _entries(_signed_items(monkeypatch, project), "html")
+
+        assert signed[0]["link"] == (
+            "https://c2paviewer.com/?url="
+            "https%3A%2F%2Fdocs.example.org%2Fsub%2Fdoc.pdf"
+        )
 
     def test_the_pdf_grid_does_not_restate_the_signature(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
