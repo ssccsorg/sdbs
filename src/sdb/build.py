@@ -24,6 +24,7 @@ from .artifact import (
     get_cached_artifact_path as _get_cached_artifact_path,
     get_enabled_handlers,
     get_linked_artifact_extensions,
+    get_signing_handlers,
     find_cached_artifact as _find_cached_artifact,
 )
 from .config import (
@@ -42,6 +43,7 @@ from .render import (
     _render_formats,
 )
 from sdb.resolve import resolve_all
+from sdb.provenance import generate_provenance, write_record
 from sdb.utils.footnotes import clean_duplicate_footnotes
 from sdb.utils.latest import generate_latest_docs
 from sdb.utils.llms import generate_llms_txt
@@ -452,6 +454,21 @@ def merge_target_output(
 # ---------------------------------------------------------------------------
 
 
+def _signature_is_present(artifact: Path) -> bool:
+    """Whether a cached artifact already carries a manifest store.
+
+    A cache written before signing was enabled holds the unsigned render, and a
+    copy of it would publish a document the configuration says is signed.
+    """
+    from sdb.utils.c2pa import C2PAError, has_manifest
+
+    try:
+        return has_manifest(artifact)
+    except C2PAError as exc:
+        logger.warning(str(exc))
+        return False
+
+
 def should_render_format(
     file_path: Path,
     fmt: str,
@@ -497,6 +514,12 @@ def should_render_format(
             )
             return True
         cfg = config or {}
+        if get_signing_handlers(fmt, cfg) and not _signature_is_present(cached):
+            logger.warning(
+                f"Cached {fmt} artifact for {target_name} carries no manifest, so it "
+                "is rendered again to be signed."
+            )
+            return True
         for linked_ext in get_linked_artifact_extensions(fmt, cfg):
             cached_linked = find_cached_artifact(
                 target_name, qmd_hash, fmt, docs_root, linked_ext=linked_ext
@@ -700,6 +723,7 @@ _DEFAULT_PRE_BUILD: List[Callable[[Path], Any] | List[str]] = [
     resolve_all,
     clean_duplicate_footnotes,
     ["rumdl", "fmt", ".", "--silent", "--disable", "MD036"],
+    generate_provenance,
     generate_metadata_tex,
 ]
 
@@ -929,6 +953,118 @@ def run_post_render_sequence(external_config: Dict[str, Any], docs_root: Path) -
     """Run the full post-render sequence: user config first, then built-in defaults."""
     run_post_render_commands(external_config, docs_root)
     _run_default_sequence(_DEFAULT_POST_RENDER, docs_root, "Post-render")
+
+
+def generate_artifacts(
+    qmd_path: Path,
+    primary_paths: Dict[str, Path],
+    config: Dict[str, Any],
+    docs_root: Path,
+    target: str,
+) -> Tuple[Dict[str, Dict[str, Path]], Dict[str, Path]]:
+    """Write each format's artifacts and sign the formats configured to be signed.
+
+    Returns the files written beside a primary, keyed by format and extension,
+    and the primaries that carry a signature. A signature lives inside the
+    document it describes, so it is returned as a binding to that file and its
+    extension never names a sibling.
+    """
+    linked_artifacts: Dict[str, Dict[str, Path]] = {}
+    handlers = get_enabled_handlers(config)
+    for fmt, primary_path in primary_paths.items():
+        if not primary_path.exists():
+            continue
+        linked_artifacts[fmt] = {}
+        for handler in handlers:
+            if not handler.writes_beside_primary:
+                continue
+            ext = handler.get_extension(fmt)
+            if ext is None:
+                continue
+            existing_linked = primary_path.parent / f"{qmd_path.stem}.{ext}"
+            if existing_linked.exists():
+                linked_artifacts[fmt][ext] = existing_linked
+                logger.info(
+                    f"Linked artifact ({ext}) already exists at "
+                    f"{existing_linked}, skipping generation."
+                )
+                continue
+            try:
+                generated = handler.generate(
+                    qmd_path,
+                    fmt,
+                    primary_path,
+                    docs_root,
+                    config,
+                    target_name=target,
+                )
+            except Exception as exc:
+                logger.error(
+                    f"{handler.name} artifact failed for {qmd_path.name} ({fmt}): {exc}"
+                )
+                raise
+            if generated:
+                linked_artifacts[fmt][ext] = generated
+                logger.info(
+                    f"Generated linked artifact ({ext}) for {fmt} at {generated}"
+                )
+            else:
+                logger.warning(f"Failed to generate linked artifact ({ext}) for {fmt}")
+
+    # Signing follows the sidecars, because it rewrites the primary it binds, and
+    # a configured signature that cannot be produced is a build failure.
+    signatures: Dict[str, Path] = {}
+    for fmt, primary_path in primary_paths.items():
+        if not primary_path.exists():
+            continue
+        for handler in get_signing_handlers(fmt, config):
+            try:
+                signed = handler.generate(
+                    qmd_path,
+                    fmt,
+                    primary_path,
+                    docs_root,
+                    config,
+                    target_name=target,
+                )
+            except Exception as exc:
+                logger.error(
+                    f"{handler.name} signing failed for {qmd_path.name} ({fmt}): {exc}"
+                )
+                raise
+            if signed:
+                signatures[fmt] = signed
+            else:
+                logger.warning(
+                    f"{handler.name} signed nothing for {qmd_path.name} ({fmt})"
+                )
+    return linked_artifacts, signatures
+
+
+def sign_rendered(
+    document: Path,
+    fmt: str,
+    config: Dict[str, Any],
+    docs_root: Path,
+    target: str,
+) -> Optional[Path]:
+    """Sign the file a document rendered to, when the target asks for it.
+
+    A distribution carries this file to the channel, so the signature has to be
+    in it before the collection and not after. Returns the signed path, or None
+    when the target asks for no signature.
+    """
+    if not get_signing_handlers(fmt, config):
+        return None
+    rendered = document.with_suffix(f".{format_to_extension(fmt)}")
+    if not rendered.is_file():
+        raise FileNotFoundError(
+            f"{document.name} rendered no {rendered.name} to sign"
+        )
+    _, signatures = generate_artifacts(
+        document, {fmt: rendered}, config, docs_root, target
+    )
+    return signatures.get(fmt)
 
 
 # ---------------------------------------------------------------------------
@@ -1370,55 +1506,26 @@ def build_generic(
                     dest_dir / f"{stem}.{format_to_extension(fmt)}"
                 )
 
-        linked_artifacts: Dict[str, Dict[str, Path]] = {}
-        for fmt, primary_path in primary_paths.items():
-            if not primary_path.exists():
+        linked_artifacts, signatures = generate_artifacts(
+            qmd_path, primary_paths, config, docs_root, target
+        )
+
+        for fmt in sorted(set(linked_artifacts) | set(signatures)):
+            artifacts = linked_artifacts.get(fmt) or {}
+            if not artifacts and fmt not in signatures:
                 continue
-            linked_artifacts[fmt] = {}
-            for handler in enabled_handlers:
-                ext = handler.get_extension(fmt)
-                if ext is None:
-                    continue
-                linked_stem = qmd_path.stem
-                existing_linked = primary_path.parent / f"{linked_stem}.{ext}"
-                if existing_linked.exists():
-                    linked_artifacts[fmt][ext] = existing_linked
-                    logger.info(
-                        f"Linked artifact ({ext}) already exists at "
-                        f"{existing_linked}, skipping generation."
-                    )
-                    continue
-                generated_path = handler.generate(
+            primary_path = primary_paths.get(fmt)
+            if primary_path and primary_path.exists():
+                # A signed primary is cached again: the copy written at render
+                # time predates the signature and would be restored unsigned.
+                update_format_cache(
                     qmd_path,
                     fmt,
                     primary_path,
                     docs_root,
-                    config,
                     target_name=target,
+                    linked_artifacts=artifacts or None,
                 )
-                if generated_path:
-                    linked_artifacts[fmt][ext] = generated_path
-                    logger.info(
-                        f"Generated linked artifact ({ext}) for {fmt} "
-                        f"at {generated_path}"
-                    )
-                else:
-                    logger.warning(
-                        f"Failed to generate linked artifact ({ext}) for {fmt}"
-                    )
-
-        for fmt, artifacts in linked_artifacts.items():
-            if artifacts:
-                primary_path = primary_paths.get(fmt)
-                if primary_path and primary_path.exists():
-                    update_format_cache(
-                        qmd_path,
-                        fmt,
-                        primary_path,
-                        docs_root,
-                        target_name=target,
-                        linked_artifacts=artifacts,
-                    )
 
     if website:
         site_dir = docs_root / "_site"
@@ -1465,6 +1572,17 @@ def build_generic(
                 )
             if dest_primary.resolve() != primary_path.resolve():
                 try:
+                    if primary_path in signatures.values() and (
+                        primary_path.parent != dest_primary.parent
+                    ):
+                        logger.warning(
+                            "%s was signed at %s and moves to %s: the signature binds "
+                            "that file, and a distribution read from the new path "
+                            "carries it unchanged",
+                            primary_path.name,
+                            primary_path.parent,
+                            dest_primary.parent,
+                        )
                     shutil.move(str(primary_path), str(dest_primary))
                     logger.info(
                         f"Moved primary output ({primary_ext}) to {dest_primary}"
@@ -1755,6 +1873,7 @@ def prepare_isolated_docs(temp_docs: Path, qmd: Optional[str]) -> None:
         return
     try:
         generate_metadata_for([document], temp_docs)
+        write_record(document, temp_docs)
     except Exception as exc:  # a build input must not stop the render
         logger.warning(f"Metadata generation failed for {document}: {exc}")
 

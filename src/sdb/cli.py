@@ -58,36 +58,58 @@ def _build_article(
     it neither reads nor writes the site directory the deploy channel publishes.
     The built-in pre-build sequence runs first, since it edits the text the
     version stamp covers, and a stamp that covers pre-edited bytes would disagree
-    with the one a full build writes for the same document.
+    with the one a full build writes for the same document. A target that
+    configures a signature is signed after its render, because the distribution
+    carries the rendered file and not the site copy.
     """
     from .utils.quick_render import article_artifacts, render_qmd
 
-    documents: list[Path] = []
-    for target in targets:
-        qmd = (build_module.TARGET_CONFIG.get(target) or {}).get("qmd")
+    configs = {
+        target: build_module.TARGET_CONFIG.get(target) or {} for target in targets
+    }
+    documents: dict[Path, list[str]] = {}
+    for target, config in configs.items():
+        qmd = config.get("qmd")
         if not qmd:
-            logger.error(
+            logging.error(
                 "sdb build --article: %s has no document to render", target
             )
             return False
-        documents.append(docs_root / qmd)
+        documents.setdefault(docs_root / qmd, []).append(target)
     if not documents:
-        logger.error("sdb build --article: no target to render")
+        logging.error("sdb build --article: no target to render")
         return False
-    documents = list(dict.fromkeys(documents))
 
     build_module.run_pre_build_sequence(
         build_module.EXTERNAL_CONFIG, docs_root, targets
     )
 
     success = True
-    for document in documents:
+    for document, names in documents.items():
         if not render_qmd(document, cwd=docs_root, format="pdf"):
+            success = False
+            continue
+        signer = next(
+            (
+                name
+                for name in names
+                if build_module.get_signing_handlers("pdf", configs[name])
+            ),
+            None,
+        )
+        if signer is None:
+            continue
+        try:
+            build_module.sign_rendered(
+                document, "pdf", configs[signer], docs_root, signer
+            )
+        except Exception as exc:
+            logging.error("sdb build --article: %s: %s", document.name, exc)
             success = False
     if not success:
         return False
 
-    total = article_artifacts(documents, output_dir)
+    total = article_artifacts(list(documents), output_dir)
     logging.info(
         "Assembled %d artifact(s) for %d document(s).", total, len(documents)
     )

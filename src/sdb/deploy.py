@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .config import ConfigManager
+from .provenance import read_record
+from .utils.c2pa import C2PAError, has_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -485,6 +487,41 @@ def _activation_artifact(activation: Activation, base: Path) -> Path:
     return artifact
 
 
+def _verify_signed(source: Path, artifact: Path, base: Path) -> bool:
+    """Refuse a document the build recorded as signed that carries no manifest.
+
+    The record sits beside the source document, and a site build preserves the
+    path, so a staged file maps back to the document it came from. A project
+    that records nothing is passed over rather than guessed at.
+    """
+    try:
+        source.resolve().relative_to(base.resolve())
+    except ValueError:
+        return True
+    ok = True
+    for published in sorted(artifact.rglob("*.pdf")):
+        relative = published.relative_to(artifact)
+        folder = base / relative.parent
+        record = read_record(folder / f"{relative.stem}.qmd") or read_record(
+            folder / f"{relative.stem}.md"
+        )
+        if not record.get("signed"):
+            continue
+        try:
+            signed = has_manifest(published)
+        except C2PAError as exc:
+            logger.error("Deploy: cannot check %s: %s", relative, exc)
+            ok = False
+            continue
+        if not signed:
+            logger.error(
+                "Deploy: %s is recorded as signed and carries no manifest",
+                relative,
+            )
+            ok = False
+    return ok
+
+
 def run_deploy(
     project_root: Path,
     config_path: Optional[Path] = None,
@@ -546,6 +583,9 @@ def run_deploy(
             source = _resolve(base, activation.source or SITE_DIR)
             try:
                 with assemble_documents(source, activation.documents) as artifact:
+                    if not _verify_signed(source, artifact, base):
+                        ok = False
+                        continue
                     if not _run_activation(
                         activation, manifest, artifact, dry_run, timeout
                     ):

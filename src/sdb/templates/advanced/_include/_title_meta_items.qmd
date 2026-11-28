@@ -2,9 +2,11 @@
 ```{python}
 #| include: false
 
+import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -25,7 +27,42 @@ def _find_project_root(start: Path) -> Path:
     return start.parent
 
 
+def _quarto_root(qmd_path: Path) -> Path:
+    """The project root Quarto resolved for this render.
+
+    Quarto exports ``QUARTO_PROJECT_ROOT`` to the kernel, so the site URL and
+    the document's site path come from the same root it used. A render started
+    without Quarto has no such variable, and the walk over ``_quarto.yml`` is
+    what keeps the include usable there.
+    """
+    value = os.environ.get("QUARTO_PROJECT_ROOT", "")
+    if value and (Path(value) / "_quarto.yml").is_file():
+        return Path(value).resolve()
+    return _find_project_root(qmd_path.parent.resolve())
+
+
 FORMAT_KEYS = ("html", "pdf", "beamer")
+
+# What the grid says about a signed document, and where a reader can see the
+# manifest. The content gains the certificate serial's prefix, which is the
+# value a C2PA validator reports, so the two can be held side by side. The
+# viewer takes a file by URL, so the mark hands it this document's PDF; a site
+# that declares no URL has no address to hand over, and the viewer's own page
+# takes the file.
+VIEWER_URL = "https://c2paviewer.com/?url="
+SIGNED_MARK_DEFAULTS = {
+    "title": "Signed",
+    "link": "https://c2paviewer.com/",
+    "content": "C2PA",
+    "content_class": "bi bi-shield-check",
+}
+SERIAL_PREFIX_LENGTH = 6
+
+
+def _viewer_link(artifact_url: str) -> str:
+    if not artifact_url:
+        return SIGNED_MARK_DEFAULTS["link"]
+    return VIEWER_URL + quote(artifact_url, safe="")
 
 
 def _extract_format_keys(fmt_block: dict) -> set[str]:
@@ -44,6 +81,46 @@ def _auto_other_formats(doc_stem: str, current_fmt: str, declared_formats: set[s
             }
         ]
     return []
+
+
+def _provenance(qmd_path: Path) -> dict:
+    """What the build recorded about this document's signature.
+
+    The record is written by the pre-build sequence and read here, so the mark
+    states the build's own decision rather than re-deciding it from the same
+    files. A document rendered without sdbs has no record, and therefore no
+    claim that a signature exists.
+    """
+    path = qmd_path.parent / "_files" / f"{qmd_path.stem}_provenance.json"
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _signed_mark(custom: dict, record: dict, artifact_url: str = "") -> dict | None:
+    """The signature entry, unless the document declares the entry itself.
+
+    ``signed: false`` turns the mark off, and a mapping supplies its own link,
+    label, or icon. Any other falsy value is read as off rather than as a
+    request for the default, so a half-written setting cannot publish a claim.
+    """
+    setting = custom.get("signed", True)
+    if not setting and not isinstance(setting, dict):
+        return None
+    link = _viewer_link(artifact_url)
+    serial = str(record.get("serial") or "")[:SERIAL_PREFIX_LENGTH]
+    content = SIGNED_MARK_DEFAULTS["content"] + serial
+    if isinstance(setting, dict):
+        return {
+            "title": setting.get("title") or SIGNED_MARK_DEFAULTS["title"],
+            "link": setting.get("link") or link,
+            "content": setting.get("content") or content,
+            "content_class": setting.get("icon")
+            or SIGNED_MARK_DEFAULTS["content_class"],
+        }
+    return dict(SIGNED_MARK_DEFAULTS, content=content, link=link)
 
 
 def _get_declared_formats(front: dict, project_root: Path) -> set[str]:
@@ -97,7 +174,7 @@ def _build_title_meta_items(qmd_path: Path) -> dict:
     front = _get_front_matter(qmd_path)
     custom = globals().get('title_meta_items', {}) or {}
     auto_other = custom.get("other-formats", True)
-    project_root = _find_project_root(qmd_path.parent.resolve())
+    project_root = _quarto_root(qmd_path)
     declared_formats = _get_declared_formats(front, project_root)
     try:
         rel = qmd_path.resolve().relative_to(project_root)
@@ -125,6 +202,15 @@ def _build_title_meta_items(qmd_path: Path) -> dict:
                     break
             except Exception:
                 pass
+    # The signature is a property of the build rather than of the document, so
+    # the include appends what the build recorded and no document restates it.
+    record = _provenance(qmd_path)
+    # The signed artifact is the PDF the render writes beside the page, so its
+    # published address is the document's own address with the PDF suffix.
+    artifact_url = f"{site_url}/{doc_stem}.pdf" if site_url else ""
+    signed_mark = (
+        _signed_mark(custom, record, artifact_url) if record.get("signed") else None
+    )
     result = {}
     for fmt in ("html", "pdf"):
         items = []
@@ -147,6 +233,14 @@ def _build_title_meta_items(qmd_path: Path) -> dict:
                 "content": "LLMs",
                 "content_class": "bi bi-file-earmark-text",
             })
+        # A PDF page states the signature on its version mark, so the grid would
+        # be a second statement of the same value.
+        if (
+            fmt == "html"
+            and signed_mark
+            and not any(i["title"] == signed_mark["title"] for i in items)
+        ):
+            items.append(dict(signed_mark))
         result[fmt] = items
     return result
 
@@ -235,7 +329,6 @@ display(HTML(html_output))
 }
 </style>
 :::
-
 
 ::: {.content-visible when-format="pdf"}
 

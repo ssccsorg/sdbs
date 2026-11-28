@@ -9,6 +9,7 @@ from typing import Set
 
 from .config import QUARTO_CONFIG_FILES
 from .quarto import QuartoInspector
+from sdb.utils import c2pa
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,21 @@ class HashManager:
                     visited.add(resolve(path, csl))
 
         collect(file_path.resolve())
+
+        # The generated metadata is an output, not an input. Its build time, the
+        # date in the version stamp, and the signing certificate's serial move
+        # without the source moving, and a key that moved with them would let an
+        # unchanged document never reach its cache. What produces the file is in
+        # the graph already: the document, its metadata-files, and the configs.
+
+        # The claim a signature is built from sits beside the document rather
+        # than in its graph. It is tracked source that states what the artifact
+        # asserts, so it belongs in the key of a document the build signs. For
+        # any other document the file is inert, and hashing it would let a stray
+        # manifest decide when that document renders.
+        if c2pa.declared_signed(file_path, docs_root):
+            claim = file_path.parent / f"{file_path.stem}.c2pa_manifest.json"
+            visited.add(claim.resolve())
 
         hasher = hashlib.sha256()
         hasher.update(file_path.suffix.encode("utf-8"))

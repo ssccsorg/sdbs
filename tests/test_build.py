@@ -18,6 +18,7 @@ import pytest
 from pathlib import Path
 
 import sdb.build as build
+from sdb.artifact import C2PAArtifactHandler
 from sdb.build import prepare_isolated_docs
 
 AUTHOR_YML = """author:
@@ -78,6 +79,26 @@ class TestPrepareIsolatedDocs:
             encoding="utf-8"
         )
         assert "\\newcommand{\\affiliationname}{Example Foundation}" in written
+
+    def test_a_signed_target_carries_its_record_into_the_copy(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The copy excludes ``_files/``, so the record the mark reads has to be
+        written inside it or a site build loses the mark."""
+        from sdb.utils import c2pa
+
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: "331741")
+        _copied_tree(tmp_path, _document())
+        _write(
+            tmp_path / "build.yml", "target_config:\n  doc:\n    c2pa: true\n"
+        )
+        _write(tmp_path / "doc.c2pa_manifest.json", "{}")
+
+        prepare_isolated_docs(tmp_path, "doc.qmd")
+
+        record = tmp_path / "_files" / "doc_provenance.json"
+        assert record.is_file()
+        assert '"signed": true' in record.read_text(encoding="utf-8")
 
     def test_repairs_a_header_that_names_a_macro_without_a_reference(
         self, tmp_path: Path
@@ -603,3 +624,160 @@ class TestCachedArtifactsPublish:
             "note", tmp_path / "_site", temp_docs, tmp_path
         ) is True
         assert merged == ["note"]
+
+
+class TestArtifactsAreSeparated:
+    """A signature binds the document it was made in.
+
+    The signed file is the artifact, so the build records a binding to it.  A
+    binding named as a file would be cached as a second copy that nothing reads
+    and that holds a document the primary already carries.
+    """
+
+    @staticmethod
+    def _arrange(
+        tmp_path: Path, monkeypatch, handler: C2PAArtifactHandler
+    ) -> tuple[Path, dict]:
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        monkeypatch.setattr(build, "get_enabled_handlers", lambda config: [handler])
+        monkeypatch.setattr(
+            build,
+            "get_signing_handlers",
+            lambda fmt, config: [handler] if fmt == "pdf" else [],
+        )
+        return primary, {"c2pa": True}
+
+    def test_the_signed_file_is_reported_as_a_binding(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        handler = C2PAArtifactHandler()
+        primary, config = self._arrange(tmp_path, monkeypatch, handler)
+        monkeypatch.setattr(handler, "generate", lambda *args, **kwargs: primary)
+
+        artifacts, signatures = build.generate_artifacts(
+            tmp_path / "doc.qmd", {"pdf": primary}, config, tmp_path, "doc"
+        )
+
+        assert artifacts == {"pdf": {}}
+        assert signatures == {"pdf": primary}
+
+    def test_a_signature_that_cannot_be_made_fails_the_build(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        handler = C2PAArtifactHandler()
+        primary, config = self._arrange(tmp_path, monkeypatch, handler)
+
+        def refuse(*args, **kwargs):
+            raise RuntimeError("no credential")
+
+        monkeypatch.setattr(handler, "generate", refuse)
+
+        with pytest.raises(RuntimeError):
+            build.generate_artifacts(
+                tmp_path / "doc.qmd", {"pdf": primary}, config, tmp_path, "doc"
+            )
+
+
+class TestSignRendered:
+    """A document that publishes elsewhere is signed before it is collected."""
+
+    @staticmethod
+    def _handler(monkeypatch) -> C2PAArtifactHandler:
+        handler = C2PAArtifactHandler()
+        monkeypatch.setattr(
+            build,
+            "get_signing_handlers",
+            lambda fmt, config: [handler] if fmt == "pdf" else [],
+        )
+        monkeypatch.setattr(build, "get_enabled_handlers", lambda config: [handler])
+        return handler
+
+    def test_a_target_that_asks_for_no_signature_is_left_alone(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        monkeypatch.setattr(build, "get_signing_handlers", lambda fmt, config: [])
+
+        assert (
+            build.sign_rendered(tmp_path / "doc.qmd", "pdf", {}, tmp_path, "doc")
+            is None
+        )
+
+    def test_a_render_that_produced_nothing_is_named(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        self._handler(monkeypatch)
+
+        with pytest.raises(FileNotFoundError) as exc:
+            build.sign_rendered(
+                tmp_path / "doc.qmd", "pdf", {"c2pa": True}, tmp_path, "doc"
+            )
+        assert "doc.pdf" in str(exc.value)
+
+    def test_the_rendered_file_is_the_one_signed(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        handler = self._handler(monkeypatch)
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        signed: list[Path] = []
+
+        def generate(*args, **kwargs):
+            signed.append(args[2])
+            return args[2]
+
+        monkeypatch.setattr(handler, "generate", generate)
+
+        result = build.sign_rendered(
+            tmp_path / "doc.qmd", "pdf", {"c2pa": True}, tmp_path, "doc"
+        )
+
+        assert result == primary
+        assert signed == [primary]
+
+
+class TestUnsignedTargetsIgnoreSigning:
+    """A document whose target is not signed must not depend on the signing path."""
+
+    def test_a_cached_artifact_is_not_checked_for_a_manifest(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        cached = tmp_path / "cached.pdf"
+        cached.write_bytes(b"%PDF")
+        output = tmp_path / "doc.pdf"
+        checked: list[Path] = []
+
+        monkeypatch.setattr(
+            build, "compute_quarto_file_hash_with_deps", lambda *a, **k: "h"
+        )
+        monkeypatch.setattr(build, "find_cached_artifact", lambda *a, **k: cached)
+        monkeypatch.setattr(build, "get_format_output_path", lambda *a, **k: output)
+        monkeypatch.setattr(
+            build,
+            "_signature_is_present",
+            lambda path: checked.append(path) or False,
+        )
+
+        served = build.should_render_format(
+            tmp_path / "doc.qmd", "pdf", "doc", tmp_path, {"c2pa": False}
+        )
+
+        assert served is False
+        assert checked == []
+
+    def test_no_signature_is_generated_for_an_unsigned_format(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        monkeypatch.setattr(build, "get_enabled_handlers", lambda config: [])
+        monkeypatch.setattr(build, "get_signing_handlers", lambda fmt, config: [])
+
+        artifacts, signatures = build.generate_artifacts(
+            tmp_path / "doc.qmd", {"pdf": primary}, {"c2pa": False}, tmp_path, "doc"
+        )
+
+        assert signatures == {}
+        assert artifacts == {"pdf": {}}

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from sdb.utils import c2pa as c2pa_module
 from sdb.utils import metadata as metadata_module
 from sdb.utils.metadata import (
     CASE_ORDER,
@@ -458,6 +459,104 @@ class TestRenderMetadataTex:
             r"\\newcommand\{\\([a-z]+)\}", self._render(tmp_path)
         )
         assert names == list(GENERATED_MACROS)
+
+
+class TestVersionMarkSignature:
+    """A signed document states the certificate a reader can compare."""
+
+    SERIAL = "331741254184725552761002347532885476750882443869"
+
+    def _project(self, tmp_path: Path, *, signed: bool = True) -> Path:
+        qmd = _write(tmp_path / "doc.qmd", "---\ntitle: T\n---\n")
+        value = "true" if signed else "false"
+        _write(
+            tmp_path / "build.yml",
+            f"target_config:\n  doc:\n    c2pa: {value}\n",
+        )
+        _write(tmp_path / "doc.c2pa_manifest.json", "{}")
+        return qmd
+
+    def test_an_unsigned_document_marks_the_version_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
+        )
+        qmd = self._project(tmp_path, signed=False)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
+
+        assert "C2PA" not in rendered
+        assert self.SERIAL not in rendered
+
+    def test_a_signed_document_states_the_serial_as_a_suffix(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The chain carries a prefix of the serial, so it stays on one line."""
+        monkeypatch.setattr(
+            c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
+        )
+        qmd = self._project(tmp_path)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
+
+        assert "\\version-C2PA331741" in rendered
+        assert self.SERIAL not in rendered
+
+    def test_a_short_serial_is_stated_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(c2pa_module, "credential_serial", lambda *a, **k: "99")
+        qmd = self._project(tmp_path)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
+
+        assert "\\version-C2PA99" in rendered
+
+    def test_a_signed_document_without_a_readable_certificate_states_no_number(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The mark names a number something confirms, or none at all."""
+        monkeypatch.setattr(c2pa_module, "credential_serial", lambda *a, **k: "")
+        qmd = self._project(tmp_path)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd, tmp_path)
+
+        assert "\\version-C2PA" in rendered
+        assert "\\version-C2PA9" not in rendered
+
+    def test_a_mark_without_a_root_states_the_version_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
+        )
+        qmd = self._project(tmp_path)
+
+        rendered = render_metadata_tex({"version-mark": True}, qmd)
+
+        assert "C2PA" not in rendered
+
+    def test_a_mark_whose_serial_changed_is_rewritten(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A new certificate must not leave the previous number on the page."""
+        monkeypatch.setattr(
+            c2pa_module, "credential_serial", lambda *a, **k: self.SERIAL
+        )
+        qmd = self._project(tmp_path)
+        target = _write(
+            tmp_path / "_files" / "doc_metadata.tex",
+            render_metadata_tex({"version-mark": True}, qmd, tmp_path),
+        )
+        merged = {"version-mark": True}
+
+        assert metadata_module._version_mark_matches(
+            target, merged, True, self.SERIAL
+        )
+        assert not metadata_module._version_mark_matches(
+            target, merged, True, "999"
+        )
 
 
 class TestGenerateMetadataTex:

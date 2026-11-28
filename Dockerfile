@@ -2,7 +2,7 @@ FROM --platform=linux/amd64 mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 
 # Integrated management of environment variables
 ENV QUARTO_VER="1.9.35" \
-    C2PA_VER="0.9.12" \
+    C2PA_VER="0.29.0" \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     UV_SYSTEM_PYTHON=1 \
     UV_TOOL_BIN_DIR=/usr/local/bin \
@@ -31,12 +31,19 @@ RUN sed -i 's/archive.ubuntu.com/azure.archive.ubuntu.com/g' /etc/apt/sources.li
     && mkdir -p /opt/quarto \
     && tar -xzf "quarto-${QUARTO_VER}-linux-amd64.tar.gz" -C /opt/quarto --strip-components=1 \
     && rm "quarto-${QUARTO_VER}-linux-amd64.tar.gz" \
-    # Install c2patool
-    && curl -L "https://github.com/contentauth/c2patool/releases/download/v${C2PA_VER}/c2patool-v${C2PA_VER}-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/c2patool.tar.gz \
+    # Install c2patool; from 0.29.0 the asset carries no project prefix, and -f
+    # turns a renamed asset into a 404 instead of handing HTML to tar.
+    && curl -fsSL "https://github.com/contentauth/c2patool/releases/download/v${C2PA_VER}/v${C2PA_VER}-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/c2patool.tar.gz \
     && tar -xzf /tmp/c2patool.tar.gz -C /tmp \
     && mv /tmp/c2patool/c2patool /usr/local/bin/ \
     && chmod +x /usr/local/bin/c2patool \
     && rm -rf /tmp/c2patool*
+
+# The programs a signed build reads its key through, and the one that creates an
+# identity for a run that has none. They live outside the Python package, so the
+# image carries them where C2PA_SIGNER_PATH can name them.
+COPY scripts/c2pa-signer scripts/c2pa-make-identity /usr/local/lib/sdbs/
+RUN chmod 0755 /usr/local/lib/sdbs/c2pa-signer /usr/local/lib/sdbs/c2pa-make-identity
 
 # Install binary
 RUN uv tool install rumdl
