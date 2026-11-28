@@ -110,6 +110,13 @@ class HashManager:
             if generated.is_file():
                 visited.add(generated)
 
+        # The claim a signature is built from sits beside the document rather
+        # than in its graph, so a manifest change would otherwise leave a cached
+        # artifact carrying the assertions it was signed under.
+        claim = file_path.parent / f"{file_path.stem}.c2pa_manifest.json"
+        if claim.is_file():
+            visited.add(claim.resolve())
+
         hasher = hashlib.sha256()
         hasher.update(file_path.suffix.encode("utf-8"))
         for dep in sorted(visited, key=str):
