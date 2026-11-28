@@ -131,3 +131,64 @@ class TestGenerateProvenance:
         provenance.generate_provenance(root)
 
         assert provenance.read_record(root / "doc.qmd") == {}
+
+
+class TestTheVersionMarkWarning:
+    """A signature a reader cannot see is worth naming at build time."""
+
+    def _signed(self, tmp_path: Path, front: str) -> Path:
+        root = _project(tmp_path)
+        (root / "doc.qmd").write_text(front, encoding="utf-8")
+        return root
+
+    def test_a_signed_document_with_a_version_mark_is_quiet(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: SERIAL)
+        root = self._signed(tmp_path, "---\ntitle: T\nversion-mark: true\n---\n")
+
+        with caplog.at_level("WARNING"):
+            provenance.generate_provenance(root)
+
+        assert "version mark" not in caplog.text
+
+    def test_a_signed_document_without_a_version_mark_is_named(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: SERIAL)
+        root = self._signed(tmp_path, "---\ntitle: T\n---\n")
+
+        with caplog.at_level("WARNING"):
+            provenance.generate_provenance(root)
+
+        assert "doc.qmd is signed and states no version mark" in caplog.text
+
+    def test_the_mark_may_come_from_a_metadata_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        """A shared header states it once, so the document is not named."""
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: SERIAL)
+        root = self._signed(
+            tmp_path,
+            "---\ntitle: T\nmetadata-files:\n  - _include/shared.yml\n---\n",
+        )
+        (root / "_include").mkdir(exist_ok=True)
+        (root / "_include" / "shared.yml").write_text(
+            "version-mark: true\n", encoding="utf-8"
+        )
+
+        with caplog.at_level("WARNING"):
+            provenance.generate_provenance(root)
+
+        assert "version mark" not in caplog.text
+
+    def test_an_unsigned_document_is_not_named(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        root = _project(tmp_path, signed=False)
+        (root / "doc.qmd").write_text("---\ntitle: T\n---\n", encoding="utf-8")
+
+        with caplog.at_level("WARNING"):
+            provenance.generate_provenance(root)
+
+        assert "version mark" not in caplog.text

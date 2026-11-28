@@ -19,8 +19,15 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+import yaml
+
 from .utils import c2pa
-from .utils.metadata import iter_documents
+from .utils.metadata import (
+    front_matter_text,
+    iter_documents,
+    load_metadata_policy,
+    resolve_metadata_files,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +78,24 @@ def write_record(document: Path, root: Path) -> Optional[Path]:
 def generate_provenance(docs_root: Path) -> bool:
     """Write the record of every document whose target is signed.
 
-    Runs in the pre-build sequence, before the render that reads the record.
+    Runs in the pre-build sequence, before the render that reads the record. A
+    signed document that states no version mark is named, because its PDF then
+    carries the manifest and nothing a reader can see.
     """
     root = docs_root.resolve()
+    policy = load_metadata_policy(root)
     written = 0
     for document in iter_documents(root):
         try:
-            if write_record(document, root):
-                written += 1
+            if not write_record(document, root):
+                continue
+            written += 1
+            if not _version_mark_declared(document, policy):
+                logger.warning(
+                    "Provenance: %s is signed and states no version mark, so its "
+                    "PDF carries the signature without saying so",
+                    _display(document, root),
+                )
         except OSError as exc:
             logger.warning(
                 "Provenance: could not record %s: %s",
@@ -88,6 +105,22 @@ def generate_provenance(docs_root: Path) -> bool:
     if written:
         logger.info("Provenance: recorded %d signed document(s)", written)
     return True
+
+
+def _version_mark_declared(document: Path, policy: Any) -> bool:
+    """Whether the document's merged metadata turns the version mark on."""
+    try:
+        text = document.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        front = yaml.safe_load(front_matter_text(text)) or {}
+    except yaml.YAMLError:
+        return False
+    if not isinstance(front, dict):
+        return False
+    merged, _ = resolve_metadata_files(front, document, policy)
+    return bool(merged.get("version-mark"))
 
 
 def _display(path: Path, root: Path) -> str:
