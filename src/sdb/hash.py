@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import shlex
 from functools import lru_cache
 from pathlib import Path
@@ -95,6 +96,19 @@ class HashManager:
                     visited.add(resolve(path, csl))
 
         collect(file_path.resolve())
+
+        # A document inputs its generated metadata as raw LaTeX, so the graph
+        # above cannot reach it. The version stamp and the signature mark live
+        # in that file, and a render that kept a cached artifact would keep the
+        # previous mark.
+        try:
+            source = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            source = ""
+        for match in re.finditer(r"\\input\{([^}]*_metadata\.tex)\}", source):
+            generated = resolve(file_path, match.group(1))
+            if generated.is_file():
+                visited.add(generated)
 
         hasher = hashlib.sha256()
         hasher.update(file_path.suffix.encode("utf-8"))
