@@ -66,9 +66,6 @@ def target_name(qmd_path: Path, root: Path) -> str:
 
     Mirrors ``ConfigManager.discover_quarto_targets``: the path below the root,
     the extension dropped, the separators turned into dashes.
-
-    The title-meta include carries the same rule because it runs in a render,
-    where sdb need not be importable. A change here belongs there too.
     """
     try:
         rel = Path(qmd_path).resolve().relative_to(Path(root).resolve())
@@ -202,6 +199,21 @@ def file_digest(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def has_manifest(asset: Path, tool: Optional[str] = None) -> bool:
+    """Whether *asset* carries a manifest store.
+
+    Raises ``C2PAError`` when the tool is absent, because a claim that cannot be
+    checked is the case a caller has to hear about rather than read as unsigned.
+    """
+    binary = tool or resolve_tool()
+    result = subprocess.run(
+        [binary, str(asset), "--info"], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        return False
+    return "No C2PA Manifests" not in (result.stdout + result.stderr)
 
 
 def tool_version(tool: str) -> Optional[tuple]:

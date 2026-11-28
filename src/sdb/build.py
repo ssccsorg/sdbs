@@ -43,6 +43,7 @@ from .render import (
     _render_formats,
 )
 from sdb.resolve import resolve_all
+from sdb.provenance import generate_provenance, write_record
 from sdb.utils.footnotes import clean_duplicate_footnotes
 from sdb.utils.latest import generate_latest_docs
 from sdb.utils.llms import generate_llms_txt
@@ -459,17 +460,13 @@ def _signature_is_present(artifact: Path) -> bool:
     A cache written before signing was enabled holds the unsigned render, and a
     copy of it would publish a document the configuration says is signed.
     """
-    from sdb.utils.c2pa import C2PAError, resolve_tool
+    from sdb.utils.c2pa import C2PAError, has_manifest
 
     try:
-        tool = resolve_tool()
+        return has_manifest(artifact)
     except C2PAError as exc:
         logger.warning(str(exc))
         return False
-    result = subprocess.run([tool, str(artifact), "--info"], capture_output=True, text=True)
-    if result.returncode != 0:
-        return False
-    return "No C2PA Manifests" not in (result.stdout + result.stderr)
 
 
 def should_render_format(
@@ -726,6 +723,7 @@ _DEFAULT_PRE_BUILD: List[Callable[[Path], Any] | List[str]] = [
     resolve_all,
     clean_duplicate_footnotes,
     ["rumdl", "fmt", ".", "--silent", "--disable", "MD036"],
+    generate_provenance,
     generate_metadata_tex,
 ]
 
@@ -1875,6 +1873,7 @@ def prepare_isolated_docs(temp_docs: Path, qmd: Optional[str]) -> None:
         return
     try:
         generate_metadata_for([document], temp_docs)
+        write_record(document, temp_docs)
     except Exception as exc:  # a build input must not stop the render
         logger.warning(f"Metadata generation failed for {document}: {exc}")
 

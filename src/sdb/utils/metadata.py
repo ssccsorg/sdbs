@@ -1058,9 +1058,13 @@ def generate_metadata_tex(docs_root: Path) -> bool:
     version stamp covers the text after path resolution and formatting.
     """
     root = docs_root.resolve()
-    return _generate(
-        root, _discover_documents(root, _load_build_yml_excludes(root))
-    )
+    return _generate(root, iter_documents(root))
+
+
+def iter_documents(docs_root: Path) -> List[Path]:
+    """The documents under *docs_root*, honouring the ``exclude:`` patterns."""
+    root = docs_root.resolve()
+    return _discover_documents(root, _load_build_yml_excludes(root))
 
 
 def generate_metadata_for(qmd_paths: Iterable[Path], docs_root: Path) -> bool:

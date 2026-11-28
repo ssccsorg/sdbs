@@ -138,7 +138,7 @@ deploy:
 
 An activation declares what it publishes in exactly one of two ways. `artifact` is a directory to upload, resolved against the directory holding `_deploy.yml`. `documents` is the list of extensions to select out of the build output, which is what a site build produces around a page: the selection takes `_site/**/*.pdf` and skips any path inside a page's asset directory (`site_libs/`, `*_files/`), since a document that lands there belongs to the page rather than to the channel. A signature is embedded in the PDF, so the PDF is the whole document a channel carries and no sidecar is selected beside it. `source` names that build output when it is not `_site`.
 
-The engine composes the selection, not the project. It copies the selected documents into a directory it owns, hands that directory to the plugin as the artifact, and removes it when the activation finishes. The render owns the build output, and a deploy container mounts the tree read-only, so nothing is written back into the project or left behind by a deploy.
+The engine composes the selection, not the project. It copies the selected documents into a directory it owns, hands that directory to the plugin as the artifact, and removes it when the activation finishes. A selected PDF that the build recorded as signed is checked for its manifest before the plugin runs, and a missing one fails the deploy rather than publishing it. The render owns the build output, and a deploy container mounts the tree read-only, so nothing is written back into the project or left behind by a deploy.
 
 Naming both, or neither, fails the run, as does a `documents` list that is empty, or that names something other than an extension. A `source` without `documents` fails too, since nothing would read it. `documents` and `source` compose the artifact rather than reaching the plugin, so they are not activation options and the manifest does not declare them.
 
@@ -242,6 +242,14 @@ The sequence tolerates a step that fails, because an absent optional tool must n
 A target whose configuration sets `c2pa: true` is signed after it renders, and a build that cannot produce a valid signature fails rather than publishing an unsigned document. The signature is a C2PA manifest store embedded in the PDF, so it binds the file a reader opens, travels with it through a channel, and survives a copy. Nothing is written beside the document.
 
 What the signature asserts comes from a tracked source beside the document, `<stem>.c2pa_manifest.json`. It declares the assertions and nothing else: the credentials, the algorithm, and the timestamp authority belong to the build environment, and the loader refuses a manifest that carries them.
+
+### The record a build leaves
+
+The pre-build sequence writes `_files/<stem>_provenance.json` beside each document whose target is signed. It holds `signed`, `serial`, `source_sha256`, and `document`, so the answer to "is this signed" comes from the build rather than from each reader of the configuration. The serial is the decimal value a C2PA validator reports as `cert_serial_number`. A target that stops asking for a signature loses its record, so a claim cannot outlive the configuration that made it.
+
+The title-meta grid reads the record and appends a `Signed` entry whose content is `C2PA` followed by the first six characters of the serial, so a reader can hold the page beside a validator report. A document rendered without sdbs has no record and therefore no mark, which is the direction a missing guarantee should fail in.
+
+A deploy refuses a PDF the record names as signed that carries no manifest, and names the file. The check needs `c2patool`, because a claim that cannot be checked is not one that holds. A project with no records is passed over.
 
 A signature without a time stamp expires with its certificate. `C2PA_TSA_URL` adds an RFC 3161 time stamp, and free authorities answer publicly: `http://timestamp.digicert.com`, `http://timestamp.sectigo.com`, and `https://freetsa.org/tsr`. `c2patool` has no flag for one, so the URL reaches the signer through the environment and is answered in its `--signer-info`; a build that asks for a time stamp and does not receive a validated one fails.
 

@@ -16,6 +16,7 @@ assert it resolves the document from a subdirectory and from the root.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -131,34 +132,18 @@ class TestTheIncludeLocatesItsDocument:
 # ---------------------------------------------------------------------------
 # The signature mark
 # ---------------------------------------------------------------------------
-MANIFEST = '{"assertions": []}\n'
+SERIAL = "331741254184725552761002347532885476750882443869"
 
 
-def _signed_project(
-    tmp_path: Path,
-    *,
-    enabled: bool = True,
-    manifest: bool = True,
-    target: str = "sub-doc",
-    build_yml: str | None = None,
-    formats: str = "",
-) -> Path:
-    """A project whose target may be signed, and which may state a claim."""
-    project = _project(tmp_path)
-    if formats:
-        (project / "_quarto.yml").write_text(
-            "project:\n  type: website\nformat:\n" + formats, encoding="utf-8"
-        )
-    if build_yml is None:
-        value = "true" if enabled else "false"
-        build_yml = f"target_config:\n  {target}:\n    c2pa: {value}\n"
-    if build_yml:
-        (project / "build.yml").write_text(build_yml, encoding="utf-8")
-    if manifest:
-        (project / "sub" / "doc.c2pa_manifest.json").write_text(
-            MANIFEST, encoding="utf-8"
-        )
-    return project
+def _record(project: Path, *, signed: bool = True, serial: str = SERIAL) -> Path:
+    """The record the pre-build sequence leaves beside a signed document."""
+    path = project / "sub" / "_files" / "doc_provenance.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"signed": signed, "serial": serial, "source_sha256": "0" * 64}),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _signed_items(
@@ -179,114 +164,88 @@ def _entries(items: dict, fmt: str) -> list[dict]:
 
 
 class TestTheSignatureMark:
-    def test_a_signed_target_is_marked_in_html(
+    """The grid states what the build recorded, and nothing else."""
+
+    def test_a_recorded_signature_is_marked_in_html(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        items = _signed_items(monkeypatch, _signed_project(tmp_path))
+        project = _project(tmp_path)
+        _record(project)
 
-        signed = _entries(items, "html")
+        signed = _entries(_signed_items(monkeypatch, project), "html")
+
         assert len(signed) == 1
-        assert signed[0]["content"] == "C2PA"
+        assert signed[0]["content"] == "C2PA331741"
         assert signed[0]["link"] == "https://c2pa.org"
-        assert signed[0]["content_class"] == "bi bi-patch-check-fill"
+        assert signed[0]["content_class"] == "bi bi-patch-check"
 
-    def test_a_signed_target_is_marked_in_the_pdf(
+    def test_a_recorded_signature_is_marked_in_the_pdf(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The PDF grid has to carry the mark, or the artifact a reader
         downloads states nothing."""
-        items = _signed_items(monkeypatch, _signed_project(tmp_path))
+        project = _project(tmp_path)
+        _record(project)
+
+        items = _signed_items(monkeypatch, project)
 
         assert len(_entries(items, "pdf")) == 1
 
-    def test_a_target_that_is_not_signed_is_not_marked(
+    def test_a_document_without_a_record_is_not_marked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        items = _signed_items(monkeypatch, _signed_project(tmp_path, enabled=False))
+        items = _signed_items(monkeypatch, _project(tmp_path))
 
         assert _entries(items, "html") == []
         assert _entries(items, "pdf") == []
 
-    def test_no_manifest_means_no_mark(
+    def test_a_record_that_states_no_signature_is_not_marked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The mark claims a signature, so the claim has to be stated somewhere."""
-        items = _signed_items(monkeypatch, _signed_project(tmp_path, manifest=False))
+        project = _project(tmp_path)
+        _record(project, signed=False)
 
-        assert _entries(items, "html") == []
+        assert _entries(_signed_items(monkeypatch, project), "html") == []
 
-    def test_a_project_without_build_yml_is_not_marked(
+    def test_an_unreadable_record_is_not_marked_and_does_not_raise(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        items = _signed_items(monkeypatch, _signed_project(tmp_path, build_yml=""))
+        project = _project(tmp_path)
+        path = project / "sub" / "_files" / "doc_provenance.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("{", encoding="utf-8")
 
-        assert _entries(items, "html") == []
+        assert _entries(_signed_items(monkeypatch, project), "html") == []
 
-    def test_a_broken_build_yml_is_not_marked_and_does_not_raise(
+    def test_a_record_without_a_serial_states_the_scheme_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        items = _signed_items(
-            monkeypatch, _signed_project(tmp_path, build_yml="target_config: [\n")
-        )
+        project = _project(tmp_path)
+        _record(project, serial="")
 
-        assert _entries(items, "html") == []
+        signed = _entries(_signed_items(monkeypatch, project), "html")
 
-    def test_a_target_config_that_is_not_a_mapping_is_not_marked(
+        assert signed[0]["content"] == "C2PA"
+
+    def test_a_serial_shorter_than_the_prefix_is_stated_whole(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A misconfigured build.yml must not stop the render."""
-        items = _signed_items(
-            monkeypatch, _signed_project(tmp_path, build_yml="target_config:\n  - doc\n")
-        )
+        project = _project(tmp_path)
+        _record(project, serial="99")
 
-        assert _entries(items, "html") == []
+        signed = _entries(_signed_items(monkeypatch, project), "html")
 
-    def test_a_build_yml_that_is_not_a_mapping_is_not_marked(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        items = _signed_items(
-            monkeypatch, _signed_project(tmp_path, build_yml="- target_config\n")
-        )
-
-        assert _entries(items, "html") == []
-
-    def test_the_mark_follows_a_target_name_built_from_the_path(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """build.yml keys a target by its path, not by its stem."""
-        project = _signed_project(
-            tmp_path,
-            manifest=False,
-            target="projects-nexus-whitepaper",
-            build_yml=(
-                "target_config:\n"
-                "  projects-nexus-whitepaper:\n"
-                "    c2pa: true\n"
-                "  whitepaper:\n"
-                "    c2pa: false\n"
-            ),
-        )
-        document = project / "projects" / "nexus" / "whitepaper.qmd"
-        document.parent.mkdir(parents=True)
-        document.write_text(DOCUMENT, encoding="utf-8")
-        (document.parent / "whitepaper.c2pa_manifest.json").write_text(
-            MANIFEST, encoding="utf-8"
-        )
-        _environment(
-            monkeypatch,
-            QUARTO_PROJECT_DIR=str(project),
-            QUARTO_DOCUMENT_PATH="projects/nexus",
-            QUARTO_DOCUMENT_FILE="whitepaper.qmd",
-        )
-
-        items = _run_include_block(monkeypatch, project)["title_meta_items"]
-
-        assert len(_entries(items, "html")) == 1
+        assert signed[0]["content"] == "C2PA99"
 
     def test_the_mark_is_appended_after_the_document_entries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        project = _signed_project(tmp_path, formats="  html: default\n  pdf: default\n")
+        project = _project(tmp_path)
+        (project / "_quarto.yml").write_text(
+            "project:\n  type: website\nformat:\n  html: default\n  pdf: default\n",
+            encoding="utf-8",
+        )
+        _record(project)
         seed = {
             "title_meta_items": {
                 "html": [{"title": "DOI", "link": "https://doi.org/x", "content": "DOI"}]
@@ -303,8 +262,11 @@ class TestTheSignatureMark:
     def test_a_document_can_suppress_the_mark(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        project = _project(tmp_path)
+        _record(project)
+
         items = _signed_items(
-            monkeypatch, _signed_project(tmp_path), seed={"title_meta_items": {"signed": False}}
+            monkeypatch, project, seed={"title_meta_items": {"signed": False}}
         )
 
         assert _entries(items, "html") == []
@@ -313,7 +275,8 @@ class TestTheSignatureMark:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``signed:`` with no value is a setting that says nothing."""
-        project = _signed_project(tmp_path)
+        project = _project(tmp_path)
+        _record(project)
         for value in (None, 0, ""):
             items = _signed_items(
                 monkeypatch, project, seed={"title_meta_items": {"signed": value}}
@@ -323,9 +286,11 @@ class TestTheSignatureMark:
     def test_a_document_can_point_the_mark_at_its_own_page(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        project = _project(tmp_path)
+        _record(project)
         items = _signed_items(
             monkeypatch,
-            _signed_project(tmp_path),
+            project,
             seed={
                 "title_meta_items": {
                     "signed": {"link": "https://example.org/verify", "content": "Verify"}
@@ -340,9 +305,11 @@ class TestTheSignatureMark:
     def test_a_document_that_declares_its_own_mark_is_not_doubled(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        project = _project(tmp_path)
+        _record(project)
         items = _signed_items(
             monkeypatch,
-            _signed_project(tmp_path),
+            project,
             seed={
                 "title_meta_items": {
                     "html": [{"title": "Signed", "link": "#", "content": "own"}]
@@ -368,7 +335,8 @@ class TestItComposesWithTheHeal:
         """
         from sdb.resolve import TitleMetaResolver
 
-        project = _signed_project(tmp_path)
+        project = _project(tmp_path)
+        _record(project)
         include_dir = project / "_include"
         include_dir.mkdir()
         (include_dir / "_title_meta_items.qmd").write_text(

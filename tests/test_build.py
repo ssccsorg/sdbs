@@ -80,6 +80,26 @@ class TestPrepareIsolatedDocs:
         )
         assert "\\newcommand{\\affiliationname}{Example Foundation}" in written
 
+    def test_a_signed_target_carries_its_record_into_the_copy(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The copy excludes ``_files/``, so the record the mark reads has to be
+        written inside it or a site build loses the mark."""
+        from sdb.utils import c2pa
+
+        monkeypatch.setattr(c2pa, "credential_serial", lambda *a, **k: "331741")
+        _copied_tree(tmp_path, _document())
+        _write(
+            tmp_path / "build.yml", "target_config:\n  doc:\n    c2pa: true\n"
+        )
+        _write(tmp_path / "doc.c2pa_manifest.json", "{}")
+
+        prepare_isolated_docs(tmp_path, "doc.qmd")
+
+        record = tmp_path / "_files" / "doc_provenance.json"
+        assert record.is_file()
+        assert '"signed": true' in record.read_text(encoding="utf-8")
+
     def test_repairs_a_header_that_names_a_macro_without_a_reference(
         self, tmp_path: Path
     ) -> None:

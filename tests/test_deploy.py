@@ -678,3 +678,79 @@ class TestEngineIsolation:
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "0"
+
+
+class TestSignedDocumentsAreChecked:
+    """A document the build recorded as signed must carry its manifest."""
+
+    @staticmethod
+    def _tree(tmp_path: Path, *, record: dict | None) -> tuple[Path, Path, Path]:
+        base = tmp_path / "docs"
+        source = base / "_site"
+        staged = tmp_path / "staged"
+        for path in (source, staged):
+            path.mkdir(parents=True)
+        (staged / "doc.pdf").write_bytes(b"%PDF")
+        if record is not None:
+            path = base / "_files" / "doc_provenance.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(record), encoding="utf-8")
+        return source, staged, base
+
+    def test_a_recorded_signature_without_a_manifest_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source, staged, base = self._tree(tmp_path, record={"signed": True})
+        monkeypatch.setattr(sdb.deploy, "has_manifest", lambda path: False)
+
+        assert sdb.deploy._verify_signed(source, staged, base) is False
+
+    def test_a_recorded_signature_with_a_manifest_passes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source, staged, base = self._tree(tmp_path, record={"signed": True})
+        monkeypatch.setattr(sdb.deploy, "has_manifest", lambda path: True)
+
+        assert sdb.deploy._verify_signed(source, staged, base) is True
+
+    def test_a_document_without_a_record_is_not_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A project that records nothing is passed over rather than guessed at."""
+        source, staged, base = self._tree(tmp_path, record=None)
+
+        def refuse(path: Path) -> bool:
+            raise AssertionError("a document with no record was checked")
+
+        monkeypatch.setattr(sdb.deploy, "has_manifest", refuse)
+
+        assert sdb.deploy._verify_signed(source, staged, base) is True
+
+    def test_a_missing_tool_fails_the_deploy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source, staged, base = self._tree(tmp_path, record={"signed": True})
+
+        def absent(path: Path) -> bool:
+            raise sdb.deploy.C2PAError("c2patool not found")
+
+        monkeypatch.setattr(sdb.deploy, "has_manifest", absent)
+
+        assert sdb.deploy._verify_signed(source, staged, base) is False
+
+    def test_a_source_outside_the_project_is_not_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        base = tmp_path / "docs"
+        source = tmp_path / "elsewhere"
+        staged = tmp_path / "staged"
+        for path in (base, source, staged):
+            path.mkdir(parents=True)
+        (staged / "doc.pdf").write_bytes(b"%PDF")
+
+        def refuse(path: Path) -> bool:
+            raise AssertionError("a source outside the project was checked")
+
+        monkeypatch.setattr(sdb.deploy, "has_manifest", refuse)
+
+        assert sdb.deploy._verify_signed(source, staged, base) is True
