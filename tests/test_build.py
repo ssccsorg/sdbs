@@ -18,6 +18,7 @@ import pytest
 from pathlib import Path
 
 import sdb.build as build
+from sdb.artifact import C2PAArtifactHandler
 from sdb.build import prepare_isolated_docs
 
 AUTHOR_YML = """author:
@@ -603,3 +604,56 @@ class TestCachedArtifactsPublish:
             "note", tmp_path / "_site", temp_docs, tmp_path
         ) is True
         assert merged == ["note"]
+
+
+class TestArtifactsAreSeparated:
+    """A signature binds the document it was made in.
+
+    The signed file is the artifact, so the build records a binding to it.  A
+    binding named as a file would be cached as a second copy that nothing reads
+    and that holds a document the primary already carries.
+    """
+
+    @staticmethod
+    def _arrange(
+        tmp_path: Path, monkeypatch, handler: C2PAArtifactHandler
+    ) -> tuple[Path, dict]:
+        primary = tmp_path / "doc.pdf"
+        primary.write_bytes(b"%PDF")
+        monkeypatch.setattr(build, "get_enabled_handlers", lambda config: [handler])
+        monkeypatch.setattr(
+            build,
+            "get_signing_handlers",
+            lambda fmt, config: [handler] if fmt == "pdf" else [],
+        )
+        return primary, {"c2pa": True}
+
+    def test_the_signed_file_is_reported_as_a_binding(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        handler = C2PAArtifactHandler()
+        primary, config = self._arrange(tmp_path, monkeypatch, handler)
+        monkeypatch.setattr(handler, "generate", lambda *args, **kwargs: primary)
+
+        artifacts, signatures = build.generate_artifacts(
+            tmp_path / "doc.qmd", {"pdf": primary}, config, tmp_path, "doc"
+        )
+
+        assert artifacts == {"pdf": {}}
+        assert signatures == {"pdf": primary}
+
+    def test_a_signature_that_cannot_be_made_fails_the_build(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        handler = C2PAArtifactHandler()
+        primary, config = self._arrange(tmp_path, monkeypatch, handler)
+
+        def refuse(*args, **kwargs):
+            raise RuntimeError("no credential")
+
+        monkeypatch.setattr(handler, "generate", refuse)
+
+        with pytest.raises(RuntimeError):
+            build.generate_artifacts(
+                tmp_path / "doc.qmd", {"pdf": primary}, config, tmp_path, "doc"
+            )

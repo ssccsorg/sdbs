@@ -957,6 +957,92 @@ def run_post_render_sequence(external_config: Dict[str, Any], docs_root: Path) -
     _run_default_sequence(_DEFAULT_POST_RENDER, docs_root, "Post-render")
 
 
+def generate_artifacts(
+    qmd_path: Path,
+    primary_paths: Dict[str, Path],
+    config: Dict[str, Any],
+    docs_root: Path,
+    target: str,
+) -> Tuple[Dict[str, Dict[str, Path]], Dict[str, Path]]:
+    """Write each format's artifacts and sign the formats configured to be signed.
+
+    Returns the files written beside a primary, keyed by format and extension,
+    and the primaries that carry a signature. A signature lives inside the
+    document it describes, so it is returned as a binding to that file and its
+    extension never names a sibling.
+    """
+    linked_artifacts: Dict[str, Dict[str, Path]] = {}
+    handlers = get_enabled_handlers(config)
+    for fmt, primary_path in primary_paths.items():
+        if not primary_path.exists():
+            continue
+        linked_artifacts[fmt] = {}
+        for handler in handlers:
+            if not handler.writes_beside_primary:
+                continue
+            ext = handler.get_extension(fmt)
+            if ext is None:
+                continue
+            existing_linked = primary_path.parent / f"{qmd_path.stem}.{ext}"
+            if existing_linked.exists():
+                linked_artifacts[fmt][ext] = existing_linked
+                logger.info(
+                    f"Linked artifact ({ext}) already exists at "
+                    f"{existing_linked}, skipping generation."
+                )
+                continue
+            try:
+                generated = handler.generate(
+                    qmd_path,
+                    fmt,
+                    primary_path,
+                    docs_root,
+                    config,
+                    target_name=target,
+                )
+            except Exception as exc:
+                logger.error(
+                    f"{handler.name} artifact failed for {qmd_path.name} ({fmt}): {exc}"
+                )
+                raise
+            if generated:
+                linked_artifacts[fmt][ext] = generated
+                logger.info(
+                    f"Generated linked artifact ({ext}) for {fmt} at {generated}"
+                )
+            else:
+                logger.warning(f"Failed to generate linked artifact ({ext}) for {fmt}")
+
+    # Signing follows the sidecars, because it rewrites the primary it binds, and
+    # a configured signature that cannot be produced is a build failure.
+    signatures: Dict[str, Path] = {}
+    for fmt, primary_path in primary_paths.items():
+        if not primary_path.exists():
+            continue
+        for handler in get_signing_handlers(fmt, config):
+            try:
+                signed = handler.generate(
+                    qmd_path,
+                    fmt,
+                    primary_path,
+                    docs_root,
+                    config,
+                    target_name=target,
+                )
+            except Exception as exc:
+                logger.error(
+                    f"{handler.name} signing failed for {qmd_path.name} ({fmt}): {exc}"
+                )
+                raise
+            if signed:
+                signatures[fmt] = signed
+            else:
+                logger.warning(
+                    f"{handler.name} signed nothing for {qmd_path.name} ({fmt})"
+                )
+    return linked_artifacts, signatures
+
+
 # ---------------------------------------------------------------------------
 # Core build function
 # ---------------------------------------------------------------------------
@@ -1396,76 +1482,26 @@ def build_generic(
                     dest_dir / f"{stem}.{format_to_extension(fmt)}"
                 )
 
-        linked_artifacts: Dict[str, Dict[str, Path]] = {}
-        # The formats whose output this run signed, so a later move can say that
-        # the signature describes the file rather than the path.
-        signatures: Dict[str, Path] = {}
-        for fmt, primary_path in primary_paths.items():
-            if not primary_path.exists():
+        linked_artifacts, signatures = generate_artifacts(
+            qmd_path, primary_paths, config, docs_root, target
+        )
+
+        for fmt in sorted(set(linked_artifacts) | set(signatures)):
+            artifacts = linked_artifacts.get(fmt) or {}
+            if not artifacts and fmt not in signatures:
                 continue
-            linked_artifacts[fmt] = {}
-            for handler in enabled_handlers:
-                ext = handler.get_extension(fmt)
-                if ext is None:
-                    continue
-                linked_stem = qmd_path.stem
-                existing_linked = primary_path.parent / f"{linked_stem}.{ext}"
-                if existing_linked.exists():
-                    linked_artifacts[fmt][ext] = existing_linked
-                    logger.info(
-                        f"Linked artifact ({ext}) already exists at "
-                        f"{existing_linked}, skipping generation."
-                    )
-                    continue
-                try:
-                    generated_path = handler.generate(
-                        qmd_path,
-                        fmt,
-                        primary_path,
-                        docs_root,
-                        config,
-                        target_name=target,
-                    )
-                except Exception as exc:
-                    # A configured signature that cannot be produced is a build
-                    # failure: publishing an unsigned document under a DOI while
-                    # reporting success is the outcome this guards against.
-                    logger.error(f"C2PA signing failed for {qmd_path.name}: {exc}")
-                    raise
-                if generated_path:
-                    linked_artifacts[fmt][ext] = generated_path
-                    logger.info(
-                        f"Generated linked artifact ({ext}) for {fmt} "
-                        f"at {generated_path}"
-                    )
-                else:
-                    logger.warning(
-                        f"Failed to generate linked artifact ({ext}) for {fmt}"
-                    )
-
-        # A signature binds the file that was rendered, so the build records it
-        # against the format and not as a file beside it.
-        for fmt, primary_path in primary_paths.items():
-            if primary_path.exists() and any(
-                handler.is_enabled(config)
-                and handler.name == "c2pa"
-                and handler.get_extension(fmt) is not None
-                for handler in enabled_handlers
-            ):
-                signatures[fmt] = primary_path
-
-        for fmt, artifacts in linked_artifacts.items():
-            if artifacts:
-                primary_path = primary_paths.get(fmt)
-                if primary_path and primary_path.exists():
-                    update_format_cache(
-                        qmd_path,
-                        fmt,
-                        primary_path,
-                        docs_root,
-                        target_name=target,
-                        linked_artifacts=artifacts,
-                    )
+            primary_path = primary_paths.get(fmt)
+            if primary_path and primary_path.exists():
+                # A signed primary is cached again: the copy written at render
+                # time predates the signature and would be restored unsigned.
+                update_format_cache(
+                    qmd_path,
+                    fmt,
+                    primary_path,
+                    docs_root,
+                    target_name=target,
+                    linked_artifacts=artifacts or None,
+                )
 
     if website:
         site_dir = docs_root / "_site"
