@@ -268,6 +268,8 @@ A signature without a time stamp expires with its certificate. `C2PA_TSA_URL` ad
 
 A build states its signature as it is. A locally issued certificate produces `Valid` with `signingCredential.untrusted`, never `Trusted`, because that state requires a certificate chaining to the C2PA trust list and the list admits certificate authorities.
 
+A command started without these variables exported reads `~/.config/sdbs/c2pa.env`, one `NAME=value` per line with `export` and quotes allowed, so a host that keeps its credential on disk signs from any shell. A variable already in the environment wins, only the names in the table are accepted, and a host without the file signs nothing.
+
 `c2patool` 0.29.0 or newer is required. PDF manifest writing landed in c2pa 0.92.0, and 0.29.0 is the first `c2patool` release that carries it; an older tool answers `type is unsupported` for every PDF.
 
 ### Creating an identity

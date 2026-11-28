@@ -56,6 +56,20 @@ RESERVED_MANIFEST_FIELDS = {"alg", "private_key", "sign_cert", "ta_url", "base_p
 # something the C2PA vocabulary does not name.
 BUILD_SOURCE_LABEL = "org.ssccs.build.source"
 
+# A build started without the variables exported reads this file, so a local run
+# signs with the identity the operator installed rather than failing. A variable
+# already in the environment wins, and a host with no file signs nothing.
+IDENTITY_FILE_NAME = "c2pa.env"
+IDENTITY_KEYS = (
+    "C2PA_SIGNER_PATH",
+    "C2PA_SIGN_CERT",
+    "C2PA_PRIVATE_KEY",
+    "C2PA_KEY",
+    "C2PA_CERT",
+    "C2PA_TSA_URL",
+    "C2PATOOL",
+)
+
 
 class C2PAError(RuntimeError):
     """Signing could not produce a validated manifest."""
@@ -151,6 +165,52 @@ def declared_signed(qmd_path: Path, root: Path) -> bool:
         return False
     entry = targets.get(target_name(qmd_path, root))
     return bool(isinstance(entry, dict) and entry.get("c2pa"))
+
+
+def identity_file(environ: Optional[Dict[str, str]] = None) -> Path:
+    """Where a host keeps the credential a build reads when none is exported."""
+    env = os.environ if environ is None else environ
+    base = env.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "sdbs" / IDENTITY_FILE_NAME
+
+
+def load_user_identity(environ: Optional[Dict[str, str]] = None) -> Optional[Path]:
+    """Fill the empty identity variables from the host's identity file.
+
+    The file holds one ``NAME=value`` per line, with ``export`` and quotes
+    allowed, so it can be sourced by a shell too. Only variables the
+    environment left empty are set, and only the names a build reads are
+    accepted, so a stray line cannot reach the build.
+    """
+    env = os.environ if environ is None else environ
+    path = identity_file(env)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        if entry.startswith("export "):
+            entry = entry[len("export ") :].strip()
+        name, separator, value = entry.partition("=")
+        name = name.strip()
+        if not separator or name not in IDENTITY_KEYS:
+            continue
+        env.setdefault(name, _expand(value.strip().strip("\"'"), env))
+    return path
+
+
+def _expand(value: str, env: Dict[str, str]) -> str:
+    """Resolve the home directory a hand-written path is likely to use."""
+    home = env.get("HOME") or str(Path.home())
+    for prefix in ("${HOME}", "$HOME", "~"):
+        if value == prefix:
+            return home
+        if value.startswith(prefix + "/"):
+            return home + value[len(prefix) :]
+    return value
 
 
 @dataclass

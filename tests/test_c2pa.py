@@ -582,3 +582,43 @@ class TestSigningReplacesTheAsset:
 
         assert target.read_bytes() == b"%PDF-original"
         assert not (tmp_path / ".doc.pdf.signed").exists()
+
+
+class TestTheUserIdentityFile:
+    """A host that keeps its credential on disk signs without a profile."""
+
+    def _config(self, tmp_path: Path, text: str) -> Path:
+        config = tmp_path / "sdbs"
+        config.mkdir()
+        (config / "c2pa.env").write_text(text, encoding="utf-8")
+        return config
+
+    def test_the_file_fills_the_variables_a_build_reads(
+        self, tmp_path: Path
+    ) -> None:
+        config = self._config(
+            tmp_path,
+            '# identity\nexport C2PA_KEY="key.pem"\nC2PA_CERT=c.pem\nUNRELATED=1\n',
+        )
+        env = {"XDG_CONFIG_HOME": str(tmp_path)}
+
+        path = c2pa.load_user_identity(env)
+
+        assert path == config / "c2pa.env"
+        assert env["C2PA_KEY"] == "key.pem"
+        assert env["C2PA_CERT"] == "c.pem"
+        assert "UNRELATED" not in env
+
+    def test_a_variable_already_set_wins(self, tmp_path: Path) -> None:
+        self._config(tmp_path, "C2PA_KEY=from-file.pem\n")
+        env = {"XDG_CONFIG_HOME": str(tmp_path), "C2PA_KEY": "from-shell.pem"}
+
+        c2pa.load_user_identity(env)
+
+        assert env["C2PA_KEY"] == "from-shell.pem"
+
+    def test_a_host_without_the_file_adds_nothing(self, tmp_path: Path) -> None:
+        env = {"XDG_CONFIG_HOME": str(tmp_path)}
+
+        assert c2pa.load_user_identity(env) is None
+        assert "C2PA_KEY" not in env

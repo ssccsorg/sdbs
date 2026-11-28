@@ -506,6 +506,12 @@ def main(argv: list[str] | None = None) -> None:
 
     args = parser.parse_args(argv)
 
+    # A shell that never exported the signing variables still signs, because the
+    # host's identity file answers for them.
+    from .utils.c2pa import load_user_identity
+
+    load_user_identity()
+
     if args.command == "init":
         template = args.template
         if template is None:
