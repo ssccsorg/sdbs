@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 import shlex
 from functools import lru_cache
 from pathlib import Path
@@ -12,24 +11,6 @@ from .config import QUARTO_CONFIG_FILES
 from .quarto import QuartoInspector
 
 logger = logging.getLogger(__name__)
-
-
-# The build time the generated metadata states is not part of what a render
-# produces: a cached artifact keeps the value it was rendered with, and the key
-# that decides which artifact to reuse must not change on every run.
-_BUILD_TIME = re.compile(r"\\newcommand\{\\timestamp\}\{[^}]*\}\n?")
-
-
-def _input_digest(path: Path) -> str:
-    """The digest a render key uses for one input."""
-    if not path.name.endswith("_metadata.tex"):
-        return HashManager.compute_file_hash(path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return HashManager.compute_file_hash(path)
-    stable = _BUILD_TIME.sub("", text)
-    return hashlib.sha256(stable.encode("utf-8")).hexdigest()
 
 
 class HashManager:
@@ -115,22 +96,15 @@ class HashManager:
 
         collect(file_path.resolve())
 
-        # A document inputs its generated metadata as raw LaTeX, so the graph
-        # above cannot reach it. The version stamp and the signature mark live
-        # in that file, and a render that kept a cached artifact would keep the
-        # previous mark.
-        try:
-            source = file_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            source = ""
-        for match in re.finditer(r"\\input\{([^}]*_metadata\.tex)\}", source):
-            generated = resolve(file_path, match.group(1))
-            if generated.is_file():
-                visited.add(generated)
+        # The generated metadata is an output, not an input. Its build time, the
+        # date in the version stamp, and the signing certificate's serial move
+        # without the source moving, and a key that moved with them would let an
+        # unchanged document never reach its cache. What produces the file is in
+        # the graph already: the document, its metadata-files, and the configs.
 
         # The claim a signature is built from sits beside the document rather
-        # than in its graph, so a manifest change would otherwise leave a cached
-        # artifact carrying the assertions it was signed under.
+        # than in its graph. It is tracked source that states what the artifact
+        # asserts, so a change to it is a change to the artifact.
         claim = file_path.parent / f"{file_path.stem}.c2pa_manifest.json"
         if claim.is_file():
             visited.add(claim.resolve())
@@ -139,7 +113,7 @@ class HashManager:
         hasher.update(file_path.suffix.encode("utf-8"))
         for dep in sorted(visited, key=str):
             try:
-                dep_hash = _input_digest(dep)
+                dep_hash = HashManager.compute_file_hash(dep)
                 hasher.update(dep_hash.encode("utf-8"))
             except FileNotFoundError:
                 hasher.update(b"<missing>")
