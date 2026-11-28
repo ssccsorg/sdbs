@@ -66,6 +66,14 @@ rsync -a --delete \
   --exclude='*.html' \
   "$SSCCS_REPO/docs/" "$BUILD_DIR/docs/"
 
+# The docs page for the proof of concept includes a table its generator builds
+# from the PoC sources at the repository root, so the tree a real checkout has
+# comes along. A docs-only copy leaves the generator without its input, and the
+# page then fails on the include.
+if [ -d "$SSCCS_REPO/poc" ]; then
+  rsync -a "$SSCCS_REPO/poc/" "$BUILD_DIR/poc/"
+fi
+
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
