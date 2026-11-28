@@ -552,14 +552,15 @@ def _collect_one(qmd_path: Path, dest: Path) -> list[Path]:
     """Copy the artifacts a single rendered QMD produced into *dest*.
 
     Copies (when they exist):
-      {stem}.pdf
+      {stem}.pdf, which carries its C2PA signature inside it
       {stem}.tex
-      {stem}.c2pa, {stem}.c2pa_identifier.svg, and any other name the stem
-        starts, which is the signature the document carries; the manifest
-        source, {stem}.c2pa_manifest.json, is not taken
       {stem}_files/figure-pdf/
       {stem}_files/mediabag/
       _files/<the tex this document inputs>
+
+    The manifest source, {stem}.c2pa_manifest.json, is not taken: it is a
+    tracked source that states what was asserted, and the signature it produced
+    travels inside the PDF rather than beside it.
 
     Returns the list of copied files/directories.
     """
@@ -612,8 +613,8 @@ def _collect_one(qmd_path: Path, dest: Path) -> list[Path]:
         copied.append(destination)
         logger.info("  Copied %s", destination)
 
-    # The manifest is the source c2patool signs and the document tracks, so the
-    # distribution carries the generated signature and stops short of the source.
+    # A signature written beside the document belongs to a build that produced
+    # one; this collection carries whatever beside it is not the manifest source.
     manifest_source = f"{stem}.c2pa_manifest.json"
     for source in sorted(src_dir.glob(f"{glob.escape(stem)}.c2pa*")):
         if not source.is_file() or source.name == manifest_source:
@@ -632,10 +633,9 @@ def article_artifacts(
     """Collect the article distribution for rendered QMD files.
 
     For each rendered QMD, creates a folder named after the file's stem and
-    copies the artifacts a published article carries into it: the PDF, the
-    LaTeX source, the figures, the media, the ``_files`` entry the document
-    inputs, and the c2pa signature its name carries, but not the manifest
-    source it was signed from.  The folder
+    copies the artifacts a published article carries into it: the PDF, which
+    carries its C2PA signature embedded, the LaTeX source, the figures, the
+    media, and the ``_files`` entry the document inputs.  The folder
     sits beside the QMD file itself (e.g. ``map.qmd`` → ``map/``) unless
     *dest_root* places it elsewhere, in which case each folder is named after
     the file's stem under that root.

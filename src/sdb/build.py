@@ -24,6 +24,7 @@ from .artifact import (
     get_cached_artifact_path as _get_cached_artifact_path,
     get_enabled_handlers,
     get_linked_artifact_extensions,
+    get_signing_handlers,
     find_cached_artifact as _find_cached_artifact,
 )
 from .config import (
@@ -452,6 +453,25 @@ def merge_target_output(
 # ---------------------------------------------------------------------------
 
 
+def _signature_is_present(artifact: Path) -> bool:
+    """Whether a cached artifact already carries a manifest store.
+
+    A cache written before signing was enabled holds the unsigned render, and a
+    copy of it would publish a document the configuration says is signed.
+    """
+    from sdb.utils.c2pa import C2PAError, resolve_tool
+
+    try:
+        tool = resolve_tool()
+    except C2PAError as exc:
+        logger.warning(str(exc))
+        return False
+    result = subprocess.run([tool, str(artifact), "--info"], capture_output=True, text=True)
+    if result.returncode != 0:
+        return False
+    return "No C2PA Manifests" not in (result.stdout + result.stderr)
+
+
 def should_render_format(
     file_path: Path,
     fmt: str,
@@ -497,6 +517,12 @@ def should_render_format(
             )
             return True
         cfg = config or {}
+        if get_signing_handlers(fmt, cfg) and not _signature_is_present(cached):
+            logger.warning(
+                f"Cached {fmt} artifact for {target_name} carries no manifest, so it "
+                "is rendered again to be signed."
+            )
+            return True
         for linked_ext in get_linked_artifact_extensions(fmt, cfg):
             cached_linked = find_cached_artifact(
                 target_name, qmd_hash, fmt, docs_root, linked_ext=linked_ext
@@ -1371,6 +1397,9 @@ def build_generic(
                 )
 
         linked_artifacts: Dict[str, Dict[str, Path]] = {}
+        # The formats whose output this run signed, so a later move can say that
+        # the signature describes the file rather than the path.
+        signatures: Dict[str, Path] = {}
         for fmt, primary_path in primary_paths.items():
             if not primary_path.exists():
                 continue
@@ -1388,14 +1417,21 @@ def build_generic(
                         f"{existing_linked}, skipping generation."
                     )
                     continue
-                generated_path = handler.generate(
-                    qmd_path,
-                    fmt,
-                    primary_path,
-                    docs_root,
-                    config,
-                    target_name=target,
-                )
+                try:
+                    generated_path = handler.generate(
+                        qmd_path,
+                        fmt,
+                        primary_path,
+                        docs_root,
+                        config,
+                        target_name=target,
+                    )
+                except Exception as exc:
+                    # A configured signature that cannot be produced is a build
+                    # failure: publishing an unsigned document under a DOI while
+                    # reporting success is the outcome this guards against.
+                    logger.error(f"C2PA signing failed for {qmd_path.name}: {exc}")
+                    raise
                 if generated_path:
                     linked_artifacts[fmt][ext] = generated_path
                     logger.info(
@@ -1406,6 +1442,17 @@ def build_generic(
                     logger.warning(
                         f"Failed to generate linked artifact ({ext}) for {fmt}"
                     )
+
+        # A signature binds the file that was rendered, so the build records it
+        # against the format and not as a file beside it.
+        for fmt, primary_path in primary_paths.items():
+            if primary_path.exists() and any(
+                handler.is_enabled(config)
+                and handler.name == "c2pa"
+                and handler.get_extension(fmt) is not None
+                for handler in enabled_handlers
+            ):
+                signatures[fmt] = primary_path
 
         for fmt, artifacts in linked_artifacts.items():
             if artifacts:
@@ -1465,6 +1512,17 @@ def build_generic(
                 )
             if dest_primary.resolve() != primary_path.resolve():
                 try:
+                    if primary_path in signatures.values() and (
+                        primary_path.parent != dest_primary.parent
+                    ):
+                        logger.warning(
+                            "%s was signed at %s and moves to %s: the signature binds "
+                            "that file, and a distribution read from the new path "
+                            "carries it unchanged",
+                            primary_path.name,
+                            primary_path.parent,
+                            dest_primary.parent,
+                        )
                     shutil.move(str(primary_path), str(dest_primary))
                     logger.info(
                         f"Moved primary output ({primary_ext}) to {dest_primary}"

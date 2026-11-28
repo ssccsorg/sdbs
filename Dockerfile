@@ -2,7 +2,7 @@ FROM --platform=linux/amd64 mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 
 # Integrated management of environment variables
 ENV QUARTO_VER="1.9.35" \
-    C2PA_VER="0.9.12" \
+    C2PA_VER="0.29.0" \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     UV_SYSTEM_PYTHON=1 \
     UV_TOOL_BIN_DIR=/usr/local/bin \
