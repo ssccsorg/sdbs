@@ -31,8 +31,9 @@ RUN sed -i 's/archive.ubuntu.com/azure.archive.ubuntu.com/g' /etc/apt/sources.li
     && mkdir -p /opt/quarto \
     && tar -xzf "quarto-${QUARTO_VER}-linux-amd64.tar.gz" -C /opt/quarto --strip-components=1 \
     && rm "quarto-${QUARTO_VER}-linux-amd64.tar.gz" \
-    # Install c2patool
-    && curl -L "https://github.com/contentauth/c2patool/releases/download/v${C2PA_VER}/c2patool-v${C2PA_VER}-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/c2patool.tar.gz \
+    # Install c2patool; from 0.29.0 the asset carries no project prefix, and -f
+    # turns a renamed asset into a 404 instead of handing HTML to tar.
+    && curl -fsSL "https://github.com/contentauth/c2patool/releases/download/v${C2PA_VER}/v${C2PA_VER}-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/c2patool.tar.gz \
     && tar -xzf /tmp/c2patool.tar.gz -C /tmp \
     && mv /tmp/c2patool/c2patool /usr/local/bin/ \
     && chmod +x /usr/local/bin/c2patool \
