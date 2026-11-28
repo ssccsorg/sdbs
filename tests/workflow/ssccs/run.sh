@@ -98,6 +98,27 @@ if [ -d "$SSCCS_REPO/poc" ]; then
 fi
 
 # ------------------------------------------------------------------
+# Converge the copy before measuring the cache
+#
+# The project's own pre-build writes a hash of the document set, and it runs
+# before the steps that heal those documents. A first pass therefore records
+# the hash of the tree it is about to change, and a second pass is what makes
+# the tree and its hash agree. Measuring a cache on an unconverged copy reads
+# that convergence as a cache miss.
+# ------------------------------------------------------------------
+PRE_LOG=$(mktemp /tmp/ssccs_pre.XXXXXX)
+for pass in 1 2; do
+  echo "[INFO] Converging the copy (pass $pass)"
+  PYTHONPATH="$SDBS_ROOT/src${PYTHONPATH:+:$PYTHONPATH}" \
+    python3 -m sdb.cli pre "$BUILD_DIR/docs" > "$PRE_LOG" 2>&1 || {
+      echo "[FAIL] sdb pre failed on the copy"
+      tail -20 "$PRE_LOG"
+      exit 1
+    }
+done
+rm -f "$PRE_LOG"
+
+# ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
 
