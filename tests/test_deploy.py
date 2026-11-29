@@ -8,13 +8,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 import sdb.deploy
 from sdb.deploy import (
@@ -607,24 +605,22 @@ class TestBrokenPlugin:
         assert run_deploy(root) is False
 
 
-class TestDocumentedManifest:
-    """The manifest the README shows is the one the reference plugin carries."""
+class TestReferenceManifest:
+    """The reference plugin's manifest loads under the engine's contract."""
 
-    def test_the_readme_example_is_the_reference_manifest(self) -> None:
+    def test_the_reference_manifest_loads(self) -> None:
         root = Path(__file__).resolve().parent.parent
-        readme = (root / "README.md").read_text(encoding="utf-8")
-        shown = next(
-            block
-            for block in (
-                yaml.safe_load(text)
-                for text in re.findall(r"```yaml\n(.*?)```", readme, re.DOTALL)
-            )
-            if isinstance(block, dict) and "manifest" in block
+        manifest = load_manifest(root / "plugins" / "s3" / "manifest.yml")
+        assert manifest.name == "s3"
+        assert manifest.declared_options == (
+            "bucket",
+            "prefix",
+            "endpoint",
+            "region",
+            "delete",
+            "allow_unscoped_delete",
+            "auth",
         )
-        carried = yaml.safe_load(
-            (root / "plugins" / "s3" / "manifest.yml").read_text(encoding="utf-8")
-        )
-        assert shown == carried
 
 
 class TestEngineIsolation:

@@ -92,7 +92,7 @@ Across the boundary: one JSON request on stdin, one JSON result on stdout, non-z
 
 Credentials travel in the environment, never in the request. Deploy is its own invocation, so the render, which executes project code, never holds upload credentials.
 
-`plugins/s3` is a reference plugin: an S3-compatible upload taking `bucket`, `prefix`, `endpoint`, `region`, `delete`, and an `auth.mode` of `none`, `access`, or `presigned`. It signs its own requests with the standard library, pinned against the published SigV4 vectors.
+`plugins/s3` is a reference plugin, its manifest at [`plugins/s3/manifest.yml`](plugins/s3/manifest.yml): an S3-compatible upload taking `bucket`, `prefix`, `endpoint`, `region`, `delete`, and an `auth.mode` of `none`, `access`, or `presigned`. It signs its own requests with the standard library, pinned against the published SigV4 vectors.
 
 ## Pre-build sequence
 
@@ -111,6 +111,24 @@ metadata:
   disabled: [affiliation-blank]   # a case name; a typo is reported
   report_only: false              # report every finding, write nothing
 ```
+
+### Metadata Cases
+
+The cases, in the order they run:
+
+- `document-outside-root`: a document that resolves out of the docs root is skipped, which is what a symlinked document looks like.
+- `input-missing`: a header input that does not exist and whose name does not follow the `*_metadata.tex` convention is reported, since nothing here creates it.
+- `reference-missing`: a header that names a generated macro with no reference gets the reference inserted behind `\IfFileExists`, and a header with no editable line is reported.
+- `reference-unguarded`: an input that is not behind `\IfFileExists` is put there, with the macros the header uses declared empty, so a render that never reaches sdbs compiles; a reference in a form the step cannot rewrite is reported.
+- `invalid-front-matter`: front matter that does not parse stops generation for that document rather than writing a file of empty macros.
+- `declared-metadata-missing`: a `metadata-files` entry the tree does not carry is reported and skipped.
+- `affiliation-url-from-author-key`: an affiliation with no url takes the url the same author entry declares at author level.
+- `affiliation-url-from-domain`: an affiliation with no url takes its domain with the `https://` scheme.
+- `affiliation-domain-from-url`: an affiliation with no domain takes the host of its url.
+- `affiliation-blank`: an affiliation whose url or domain a header links with, and that nothing can supply, is reported; the declaration is left alone.
+- `reference-outside-root`: a reference that resolves out of the docs root is reported per target and left alone.
+- `shared-target`: several documents referencing one generated file is reported once, with the document that supplies the stamp.
+- `metadata-file-missing-or-stale`: the generated file is written when it is missing or older than the document and its `metadata-files`.
 
 A repair that a disabled case depends on is held back with it. A new case has to reach every list that names the cases, and a test compares those lists so one cannot be left behind. The sequence is idempotent, and it tolerates a step that fails because an absent optional tool must not fail a build: it reports how many steps completed and names the rest.
 

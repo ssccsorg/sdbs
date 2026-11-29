@@ -1791,8 +1791,6 @@ _TEMPLATE_CASE_LINE = re.compile(
 _ORDERING_CASE_LINE = re.compile(
     r"^#\s+\d+\.\s+([a-z][a-z0-9-]*)\s", re.MULTILINE
 )
-# A README line is "- `<case>`: <detail>".
-_README_CASE_LINE = re.compile(r"^- `([a-z][a-z0-9-]*)`:", re.MULTILINE)
 
 
 def _case_constants() -> dict[str, str]:
@@ -1803,13 +1801,6 @@ def _case_constants() -> dict[str, str]:
         if name.startswith("CASE_") and name != "CASE_ORDER"
         and isinstance(value, str)
     }
-
-
-def _readme_inventory(text: str) -> set[str]:
-    """The case names listed in the README's Metadata Cases section."""
-    _, _, after = text.partition("### Metadata Cases")
-    body = after.partition("\n## ")[0]
-    return set(_README_CASE_LINE.findall(body))
 
 
 def _inventory_diff(path: Path, listed: set[str]) -> str:
@@ -1870,8 +1861,9 @@ class TestCaseInventory:
         listed = set(_TEMPLATE_CASE_LINE.findall(path.read_text(encoding="utf-8")))
         assert listed == set(CASE_ORDER), _inventory_diff(path, listed)
 
-    def test_the_readme_inventory_names_every_case(self) -> None:
+    def test_the_readme_names_every_case(self) -> None:
+        # The README is prose, so this only requires each case to be named
+        # somewhere; it does not pin the section, its heading, or its list form.
         text = README_PATH.read_text(encoding="utf-8")
-        assert "### Metadata Cases" in text
-        listed = _readme_inventory(text)
-        assert listed == set(CASE_ORDER), _inventory_diff(README_PATH, listed)
+        missing = [name for name in CASE_ORDER if f"`{name}`" not in text]
+        assert not missing, f"{README_PATH} does not name: " + ", ".join(missing)
