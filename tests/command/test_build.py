@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -80,6 +81,188 @@ class TestBuildDefaults:
             code = _run_build([str(docs_root), "clean"])
             assert code == 1
             mock_val.assert_called_once()
+
+
+class TestShortNameOverload:
+    """A name the target lookup misses is resolved as a short name.
+
+    The overload is consulted only on a miss, so a run that names targets
+    exactly does no extra work.
+    """
+
+    TARGET_CONFIG = {"section-map": {"qmd": "section/map.qmd"}}
+
+    def _docs(self, tmp_path: Path) -> Path:
+        docs_root = tmp_path / "docs"
+        document = docs_root / "section" / "map.qmd"
+        document.parent.mkdir(parents=True)
+        document.write_text("---\ntitle: m\n---\n", encoding="utf-8")
+        return docs_root
+
+    def _document(self, docs_root: Path) -> Path:
+        return docs_root / "section" / "map.qmd"
+
+    @pytest.mark.parametrize("extra", [[], ["--website"]])
+    def test_a_short_name_resolves_to_its_target(
+        self, tmp_path: Path, extra: list[str]
+    ) -> None:
+        docs_root = self._docs(tmp_path)
+        with (
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", self.TARGET_CONFIG),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {"section-map": lambda: True},
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch(
+                "sdb.utils.quick_render.find_qmd_files",
+                return_value=[self._document(docs_root)],
+            ),
+            patch(
+                "sdb.cli.build_module.build_targets", return_value=True
+            ) as mock_build,
+        ):
+            code = _run_build([str(docs_root), "map", *extra])
+        assert code == 0
+        assert mock_build.call_args.kwargs["targets"] == ["section-map"]
+
+    def test_an_exact_target_does_not_scan(self, tmp_path: Path) -> None:
+        docs_root = self._docs(tmp_path)
+        with (
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", self.TARGET_CONFIG),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {"section-map": lambda: True},
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch("sdb.utils.quick_render.find_qmd_files") as mock_find,
+            patch("sdb.cli.build_module.build_targets", return_value=True),
+        ):
+            code = _run_build([str(docs_root), "section-map"])
+        assert code == 0
+        mock_find.assert_not_called()
+
+    def test_an_unknown_name_keeps_the_target_error(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        docs_root = self._docs(tmp_path)
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", self.TARGET_CONFIG),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {"section-map": lambda: True},
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch("sdb.utils.quick_render.find_qmd_files", return_value=[]),
+            patch("sdb.cli.build_module.build_targets") as mock_build,
+        ):
+            code = _run_build([str(docs_root), "nope"])
+        assert code == 1
+        mock_build.assert_not_called()
+        assert "Unknown target(s): ['nope']" in caplog.text
+
+    def test_only_the_unresolved_name_is_reported(
+        self, tmp_path: Path, caplog
+    ) -> None:
+        docs_root = self._docs(tmp_path)
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", self.TARGET_CONFIG),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {"section-map": lambda: True},
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch("sdb.utils.quick_render.find_qmd_files", return_value=[]),
+        ):
+            code = _run_build([str(docs_root), "section-map", "nope"])
+        assert code == 1
+        assert "Unknown target(s): ['nope']" in caplog.text
+
+    @pytest.mark.parametrize("outside", [False, True])
+    def test_a_path_outside_the_root_is_not_searched(
+        self, tmp_path: Path, outside: bool
+    ) -> None:
+        docs_root = self._docs(tmp_path)
+        name = str(tmp_path / "outside" / "map") if outside else "../map"
+        with (
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", self.TARGET_CONFIG),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {"section-map": lambda: True},
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch("sdb.utils.quick_render.find_qmd_files") as mock_find,
+        ):
+            code = _run_build([str(docs_root), name])
+        assert code == 1
+        mock_find.assert_not_called()
+
+    def test_snapshot_resolves_a_short_name(self, tmp_path: Path) -> None:
+        docs_root = self._docs(tmp_path)
+        with (
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", self.TARGET_CONFIG),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {"section-map": lambda: True},
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch(
+                "sdb.utils.quick_render.find_qmd_files",
+                return_value=[self._document(docs_root)],
+            ),
+            patch(
+                "sdb.cli.build_module.refresh_cache_for_target",
+                return_value=True,
+            ) as mock_refresh,
+        ):
+            code = _run_build([str(docs_root), "snapshot", "map"])
+        assert code == 0
+        assert mock_refresh.call_args.args[0] == "section-map"
+
+    def test_a_fragment_prefers_whole_path_segments(
+        self, tmp_path: Path
+    ) -> None:
+        """'tagma/index' selects syntagma/tagma/index.qmd, not syntagma/index.qmd."""
+        docs_root = tmp_path / "docs"
+        (docs_root / "syntagma" / "tagma").mkdir(parents=True)
+        (docs_root / "syntagma" / "index.qmd").write_text(
+            "---\ntitle: s\n---\n", encoding="utf-8"
+        )
+        (docs_root / "syntagma" / "tagma" / "index.qmd").write_text(
+            "---\ntitle: t\n---\n", encoding="utf-8"
+        )
+        config = {
+            "syntagma-index": {"qmd": "syntagma/index.qmd"},
+            "syntagma-tagma-index": {"qmd": "syntagma/tagma/index.qmd"},
+        }
+        with (
+            patch("sdb.cli.build_module.initialize_config"),
+            patch("sdb.cli.build_module.TARGET_CONFIG", config),
+            patch(
+                "sdb.cli.build_module.BUILD_FUNCTIONS",
+                {
+                    "syntagma-index": lambda: True,
+                    "syntagma-tagma-index": lambda: True,
+                },
+            ),
+            patch("sdb.cli.build_module.EXTERNAL_CONFIG", {}),
+            patch(
+                "sdb.cli.build_module.build_targets", return_value=True
+            ) as mock_build,
+        ):
+            code = _run_build([str(docs_root), "tagma/index"])
+        assert code == 0
+        assert mock_build.call_args.kwargs["targets"] == [
+            "syntagma-tagma-index"
+        ]
 
 
 class TestBuildSequence:

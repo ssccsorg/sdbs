@@ -110,6 +110,40 @@ class TestFindQmdFiles:
         assert len(matches) == 6  # all files under docs/subject/alpha/
         assert all("alpha" in str(m.relative_to(qmd_tree)) for m in matches)
 
+    def test_path_fragment_prefers_whole_segments(self, tmp_path: Path) -> None:
+        """A whole-segment match outranks a substring match.
+
+        ``tagma/index`` reaches ``syntagma/tagma/index.qmd`` first and keeps
+        ``syntagma/index.qmd`` as the substring fallback, where ``tagma`` is
+        only the tail of ``syntagma``.
+        """
+        (tmp_path / "syntagma" / "tagma").mkdir(parents=True)
+        (tmp_path / "syntagma" / "index.qmd").write_text("---\n")
+        (tmp_path / "syntagma" / "tagma" / "index.qmd").write_text("---\n")
+        matches = find_qmd_files("tagma/index", root=tmp_path)
+        assert [m.relative_to(tmp_path).as_posix() for m in matches] == [
+            "syntagma/tagma/index.qmd",
+            "syntagma/index.qmd",
+        ]
+
+    def test_path_fragment_keeps_a_substring_fallback(
+        self, tmp_path: Path
+    ) -> None:
+        """A fragment still finds a file when no whole-segment match exists."""
+        (tmp_path / "syntagma").mkdir()
+        (tmp_path / "syntagma" / "index.qmd").write_text("---\n")
+        matches = find_qmd_files("tagma/index", root=tmp_path)
+        assert [m.name for m in matches] == ["index.qmd"]
+
+    def test_path_fragment_keeps_a_partial_last_segment(
+        self, tmp_path: Path
+    ) -> None:
+        """Directory parts are whole segments; the last part still matches a stem."""
+        (tmp_path / "chapter").mkdir()
+        (tmp_path / "chapter" / "map.qmd").write_text("---\n")
+        matches = find_qmd_files("chapter/ma", root=tmp_path)
+        assert [m.name for m in matches] == ["map.qmd"]
+
     def test_no_match(self, qmd_tree: Path) -> None:
         """Pattern that matches nothing returns empty list."""
         assert find_qmd_files("nonexistent", root=qmd_tree) == []

@@ -1782,16 +1782,45 @@ def parse_targets(targets_arg: List[str]) -> List[str]:
     return parsed
 
 
-def validate_targets(targets: List[str]) -> List[str]:
-    """Validate target names against available functions."""
+def validate_targets(
+    targets: List[str],
+    fallback: Optional[Callable[[str], Optional[str]]] = None,
+) -> List[str]:
+    """Validate target names against available functions.
+
+    *fallback* is the overload for a name the target lookup misses: it takes the
+    name and returns a target, or ``None`` when nothing matches.  It is consulted
+    only for names that are not targets, so a run that names targets exactly does
+    no extra work.  Without it the function behaves as it always has.
+    """
     invalid = [t for t in targets if t not in BUILD_FUNCTIONS]
-    if invalid:
+    if not invalid:
+        return targets
+    if fallback is None:
         logger.error(
             f"Unknown target(s): {invalid}. "
             f"Available: {list(BUILD_FUNCTIONS.keys())}"
         )
         sys.exit(1)
-    return targets
+
+    resolved: List[str] = []
+    unresolved: List[str] = []
+    for target in targets:
+        if target in BUILD_FUNCTIONS:
+            resolved.append(target)
+            continue
+        candidate = fallback(target)
+        if candidate is not None and candidate in BUILD_FUNCTIONS:
+            resolved.append(candidate)
+        else:
+            unresolved.append(target)
+    if unresolved:
+        logger.error(
+            f"Unknown target(s): {unresolved}. "
+            f"Available: {list(BUILD_FUNCTIONS.keys())}"
+        )
+        sys.exit(1)
+    return resolved
 
 
 def ensure_explicit_targets(docs_root: Path, explicit_targets: List[str]) -> None:

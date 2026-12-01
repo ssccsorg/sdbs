@@ -27,6 +27,32 @@ def _stem(file_path: Path) -> str:
     return file_path.stem
 
 
+def _matches_path_fragment(
+    pattern: str, rel_parts: tuple[str, ...], stem: str
+) -> bool:
+    """Match a slash pattern against whole path segments.
+
+    The directory parts are whole segments, so ``tagma/index`` does not match
+    ``syntagma/index.qmd``.  The last part matches the segment that follows the
+    directory run the way a short name matches a stem, so ``chapter/ma`` still
+    reaches ``chapter/map.qmd`` and a fragment that names a directory reaches
+    the files below it.
+    """
+    pattern_parts = pattern.split("/")
+    dir_parts = tuple(pattern_parts[:-1])
+    final = pattern_parts[-1]
+    segments = rel_parts[:-1] + (stem,)
+    if not dir_parts:
+        return final in stem
+    for start in range(len(segments) - len(dir_parts) + 1):
+        if segments[start:start + len(dir_parts)] != dir_parts:
+            continue
+        next_index = start + len(dir_parts)
+        if next_index < len(segments) and final in segments[next_index]:
+            return True
+    return False
+
+
 def find_build_yml(start: Optional[Path] = None) -> Optional[Path]:
     """Locate a ``build.yml`` starting from *start*.
 
@@ -102,8 +128,10 @@ def find_qmd_files(
       2. Suffix match (stem ends with *pattern*).
       3. Substring match (*pattern* appears anywhere in stem).
 
-    If *pattern* contains a slash it is treated as a relative path fragment:
-    only files whose relative path contains that fragment are returned.
+    If *pattern* contains a slash it is treated as a relative path fragment.
+    A match on whole path segments is preferred, and a substring match is the
+    fallback: the directory parts are whole segments, and the last part matches
+    the segment that follows them the way a short name matches a stem.
 
     When *exclude_patterns* are provided (gitignore-style globs), files
     matching any of them are omitted.  This is consistent with how
@@ -140,10 +168,15 @@ def find_qmd_files(
                         p.relative_to(root), exclude_patterns
                     )
                 ]
+            substring_match: Optional[Path] = None
             for p in prio_candidates:
-                rel_str = str(p.relative_to(root).as_posix())
-                if pattern in rel_str:
+                rel = p.relative_to(root)
+                if _matches_path_fragment(pattern, rel.parts, _stem(p)):
                     return [p]
+                if substring_match is None and pattern in str(rel.as_posix()):
+                    substring_match = p
+            if substring_match is not None:
+                return [substring_match]
 
     # Full tree scan (only reached when no prioritized match found)
     candidates: List[Path] = list(root.rglob("*.qmd"))
@@ -178,8 +211,10 @@ def find_qmd_files(
             dir_prefix = "/".join(pattern.split("/")[:-1])
             if rel_str.startswith(dir_prefix + "/"):
                 continue
-            if pattern in rel_str:
+            if _matches_path_fragment(pattern, rel.parts, stem):
                 exact.append(p)
+            elif pattern in rel_str:
+                substring.append(p)
             continue
 
         if stem == pattern:

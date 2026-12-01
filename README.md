@@ -41,7 +41,7 @@ A minimal project ships under `examples/quickstart`; `./examples/build.sh quicks
 | `sdb plugins <dir>` | List the plugins it resolves |
 | `sdb clean <root> [all]` | Remove build output; `all` removes the caches too |
 
-`build` and `render` accept a short name as well as a target name: the best match wins and every other match is named. A root that is not a directory stops the command and is named, so a wrong working directory fails where it happens.
+`build` and `render` accept a short name as well as a target name: the best match wins and every other match is named. A short name is matched against `.qmd` documents, so a `.md` target is reached by its target name. A root that is not a directory stops the command and is named, so a wrong working directory fails where it happens.
 
 ## Outputs
 

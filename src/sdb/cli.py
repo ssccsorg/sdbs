@@ -23,6 +23,7 @@ import argparse
 import logging
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from sdb import __version__
@@ -116,6 +117,75 @@ def _build_article(
     return True
 
 
+def _target_of_qmd() -> dict[str, str]:
+    """Map a document path, relative to the docs root, to the target it builds."""
+    return {
+        Path(config["qmd"]).as_posix(): target
+        for target, config in build_module.TARGET_CONFIG.items()
+        if config.get("qmd")
+    }
+
+
+def _match_short_name(
+    docs_root: Path,
+    name: str,
+    target_of_qmd: dict[str, str],
+    exclude_patterns: list[str],
+) -> list[str]:
+    """Return the targets whose documents match *name*, the best match first.
+
+    A token that is an absolute path or carries a ``..`` component is refused:
+    the pattern helper would search outside the docs root for it.
+    """
+    token = Path(name)
+    if token.is_absolute() or ".." in token.parts:
+        return []
+
+    from .utils.quick_render import find_qmd_files
+
+    matches = find_qmd_files(name, docs_root, exclude_patterns)
+    return [
+        target_of_qmd[document.relative_to(docs_root).as_posix()]
+        for document in matches
+        if document.relative_to(docs_root).as_posix() in target_of_qmd
+    ]
+
+
+def _short_name_fallback(
+    docs_root: Path, label: str
+) -> Callable[[str], str | None]:
+    """Build the fallback that resolves a name the target lookup missed.
+
+    The mapping is built on the first miss, so a run that names targets exactly
+    does no extra work.
+    """
+    context: tuple[dict[str, str], list[str]] | None = None
+
+    def resolve(name: str) -> str | None:
+        nonlocal context
+        if context is None:
+            context = (
+                _target_of_qmd(),
+                ConfigManager.get_exclude_patterns(
+                    build_module.EXTERNAL_CONFIG
+                ),
+            )
+        target_of_qmd, exclude_patterns = context
+        selected = _match_short_name(
+            docs_root, name, target_of_qmd, exclude_patterns
+        )
+        if not selected:
+            return None
+        if len(selected) > 1:
+            logging.info(
+                "%s: %r also matches %s", label, name, ", ".join(selected[1:])
+            )
+        logging.info("%s: %r resolves to target %r", label, name, selected[0])
+        return selected[0]
+
+    return resolve
+
+
 def _article_targets(docs_root: Path, names: list[str]) -> list[str]:
     """Resolve what an article build was asked for to the targets to render.
 
@@ -130,16 +200,10 @@ def _article_targets(docs_root: Path, names: list[str]) -> list[str]:
     default, so the best match wins and any other match is named, and a name that
     is neither a target nor a match stops the run.
     """
-    from .utils.quick_render import find_qmd_files
-
     exclude_patterns = ConfigManager.get_exclude_patterns(
         build_module.EXTERNAL_CONFIG
     )
-    target_of_qmd = {
-        config["qmd"]: target
-        for target, config in build_module.TARGET_CONFIG.items()
-        if config.get("qmd")
-    }
+    target_of_qmd = _target_of_qmd()
 
     resolved: list[str] = []
     for name in names:
@@ -151,12 +215,9 @@ def _article_targets(docs_root: Path, names: list[str]) -> list[str]:
             resolved.append(name)
             continue
 
-        matches = find_qmd_files(name, docs_root, exclude_patterns)
-        selected = [
-            target_of_qmd[document.relative_to(docs_root).as_posix()]
-            for document in matches
-            if document.relative_to(docs_root).as_posix() in target_of_qmd
-        ]
+        selected = _match_short_name(
+            docs_root, name, target_of_qmd, exclude_patterns
+        )
         if not selected:
             logging.error(
                 "sdb build --article: %r is not a target and matches no document",
@@ -601,7 +662,10 @@ def main(argv: list[str] | None = None) -> None:
                     snapshot_targets = list(build_module.BUILD_FUNCTIONS.keys())
                 else:
                     build_module.ensure_explicit_targets(docs_root, snapshot_targets)
-                    snapshot_targets = build_module.validate_targets(snapshot_targets)
+                    snapshot_targets = build_module.validate_targets(
+                        snapshot_targets,
+                        fallback=_short_name_fallback(docs_root, "sdb build"),
+                    )
             success = True
             for target in snapshot_targets:
                 if not build_module.refresh_cache_for_target(
@@ -618,7 +682,9 @@ def main(argv: list[str] | None = None) -> None:
         else:
             targets = build_module.parse_targets(args.targets)
             build_module.ensure_explicit_targets(docs_root, targets)
-            targets = build_module.validate_targets(targets)
+            targets = build_module.validate_targets(
+                targets, fallback=_short_name_fallback(docs_root, "sdb build")
+            )
 
         # Compute default jobs
         if args.jobs is not None:
