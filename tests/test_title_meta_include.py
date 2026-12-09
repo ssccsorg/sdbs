@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -394,3 +396,116 @@ class TestItComposesWithTheHeal:
         assert "{{< include" in healed
         assert "Signed" not in healed, "the mark belongs to the include, not the document"
         assert len(_entries(_signed_items(monkeypatch, project), "html")) == 1
+
+
+# ---------------------------------------------------------------------------
+# The grid's text
+# ---------------------------------------------------------------------------
+# The grid is written into two media, and each reads a different set of
+# characters as syntax.  A file name carries an underscore, which HTML takes as
+# text and LaTeX takes as a subscript, and the PDF build stopped on it.
+
+
+def _grid_block(fmt: str) -> str:
+    """The cell that renders the grid for one format."""
+    marker = f"title_meta_items['{fmt}']"
+    for block in re.findall(r"```\{python\}[^\n]*\n(.*?)```", TEMPLATE.read_text(encoding="utf-8"), re.S):
+        if marker in block:
+            return block
+    raise AssertionError(f"the template carries no {fmt} grid cell")
+
+
+def _render_grid(
+    monkeypatch: pytest.MonkeyPatch, fmt: str, items: list[dict]
+) -> str:
+    """Run one grid cell against ``items`` and return what it displays.
+
+    The cells import IPython, which a test run does not install, so the display
+    functions are replaced by a recorder.  Nothing else about the cell is
+    changed, which is what makes this the same code a render executes.
+    """
+    shown: list[str] = []
+    display_module = types.ModuleType("IPython.display")
+    display_module.HTML = lambda value: value
+    display_module.Latex = lambda value: value
+    display_module.display = shown.append
+    package = types.ModuleType("IPython")
+    package.display = display_module
+    monkeypatch.setitem(sys.modules, "IPython", package)
+    monkeypatch.setitem(sys.modules, "IPython.display", display_module)
+
+    namespace = {"__name__": "__main__", "title_meta_items": {fmt: items}}
+    exec(compile(_grid_block(fmt), str(TEMPLATE), "exec"), namespace)
+    assert len(shown) == 1
+    return shown[0]
+
+
+def _entry(title: str, link: str, content: str) -> dict:
+    return {"title": title, "link": link, "content": content}
+
+
+class TestThePdfGridEscapesItsText:
+    def test_a_file_name_reaches_the_page_escaped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``tagma_bench.C`` in text mode is a missing-math error."""
+        latex = _render_grid(
+            monkeypatch,
+            "pdf",
+            [_entry("Benchmarks", "https://example.org/tagma_bench.C", "tagma_bench.C")],
+        )
+
+        assert r"\href{https://example.org/tagma_bench.C}{tagma\_bench.C}" in latex
+
+    def test_a_title_is_escaped_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        latex = _render_grid(
+            monkeypatch, "pdf", [_entry("Data & Methods", "https://example.org", "x")]
+        )
+
+        assert r"{\large Data \& Methods}" in latex
+
+    def test_a_value_without_syntax_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The escape is a no-op for the values documents already carry."""
+        latex = _render_grid(
+            monkeypatch, "pdf", [_entry("Code", "https://example.org", "ROOT fork")]
+        )
+
+        assert r"{\large Code}" in latex
+        assert "ROOT fork" in latex
+
+    def test_a_backslash_is_escaped_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        latex = _render_grid(
+            monkeypatch, "pdf", [_entry("t", "https://example.org", "a\\b")]
+        )
+
+        assert r"\textbackslash{}b" in latex
+        assert latex.count(r"\textbackslash{}") == 1
+
+    def test_the_link_is_inserted_as_written(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """href reads its argument in a mode where these characters are text."""
+        latex = _render_grid(
+            monkeypatch,
+            "pdf",
+            [_entry("Benchmarks", "https://example.org/tagma_bench.C", "x")],
+        )
+
+        assert r"\href{https://example.org/tagma_bench.C}" in latex
+
+
+class TestTheHtmlGridLeavesItsTextAlone:
+    def test_a_file_name_is_not_escaped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The PDF escape must not reach the page a reader sees."""
+        markup = _render_grid(
+            monkeypatch,
+            "html",
+            [_entry("Benchmarks", "https://example.org/tagma_bench.C", "tagma_bench.C")],
+        )
+
+        assert "> tagma_bench.C<" in markup
+        assert r"\_" not in markup
