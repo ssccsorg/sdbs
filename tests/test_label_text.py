@@ -212,6 +212,40 @@ class TestHealLabelText:
         assert second == first
         assert changed == 0
 
+    def test_letterlike_symbols(self) -> None:
+        text = _cell('#| fig-cap: "over ℝ and ℏ"\n')
+        healed, changed = heal_label_text(text)
+        assert healed == _cell(
+            r'#| fig-cap: "over $\\mathbb{R}$ and $\\hbar$"' + "\n"
+        )
+        assert changed == 2
+
+    def test_math_alphanumeric_letters(self) -> None:
+        text = _cell('#| fig-cap: "𝐀 𝛼"\n')
+        healed, changed = heal_label_text(text)
+        assert healed == _cell(
+            r'#| fig-cap: "$\\mathbf{A}$ $\\alpha$"' + "\n"
+        )
+        assert changed == 2
+
+    def test_math_alphanumeric_dotless(self) -> None:
+        text = "# 𝚤 and 𝚥\n"
+        healed, changed = heal_label_text(text)
+        assert healed == r"# $\imath$ and $\jmath$" + "\n"
+        assert changed == 2
+
+    def test_math_alphanumeric_in_math_span(self) -> None:
+        text = "# Sum $𝐀$\n"
+        healed, changed = heal_label_text(text)
+        assert healed == r"# Sum $\mathbf{A}$" + "\n"
+        assert changed == 1
+
+    def test_non_math_script_letters_untouched(self) -> None:
+        text = "# д 한 é ı ȷ\n"
+        healed, changed = heal_label_text(text)
+        assert healed == text
+        assert changed == 0
+
 
 class TestNormalizeLabelText:
     """File-level behavior over a docs tree."""

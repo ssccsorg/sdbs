@@ -1,11 +1,15 @@
-r"""Heal Greek characters in LaTeX label text.
+r"""Heal Unicode math letters in LaTeX label text.
 
 Quarto writes a section heading or a figure or table caption into the LaTeX
-``.aux`` file as the title of a ``\newlabel`` entry.  With hyperref and
-unicode-math loaded, a Greek character in that title compares as a different
-token when the auxiliary file is read back, so LaTeX keeps requesting another
-run until Quarto reaches its maximum run count.  Rewriting the character as an
-inline math command in the source keeps the title stable in both HTML and PDF.
+``.aux`` file as the title of a ``newlabel`` entry.  With hyperref and
+unicode-math loaded, every letter unicode-math registers (Greek, letterlike
+symbols, and the mathematical alphanumeric block, across scripts) has its
+catcode changed to other.  Such a letter in a label title then compares as a
+different token when the auxiliary file is read back, so LaTeX keeps
+requesting another run until Quarto reaches its maximum run count.  Rewriting
+the letter as an inline math command in the source keeps the title stable in
+both HTML and PDF.  Letters of any script that unicode-math does not register
+keep stable catcodes and stay as written.
 
 The step edits only text that reaches a label title: ATX headings, the
 ``fig-cap``, ``fig-subcap``, ``tbl-cap`` and ``tbl-subcap`` code-cell options,
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -25,10 +30,11 @@ from sdb.utils.latest import matches_exclude
 
 logger = logging.getLogger(__name__)
 
-# LaTeX math commands for the Greek characters that technical captions use.
-# Uppercase forms that coincide with Latin letters map to upright Latin
-# letters so the result does not depend on unicode-math aliases.
-GREEK_TO_LATEX: Dict[str, str] = {
+# Commands for Unicode math letters. Greek letters keep their math commands;
+# letterlike symbols and other registered letters use their standard LaTeX
+# equivalent. Letters outside the unicode-math table, in any script, round-trip
+# through the aux file with stable catcodes and stay as written.
+_BASE_COMMANDS: Dict[str, str] = {
     "Α": r"\mathrm{A}",
     "Β": r"\mathrm{B}",
     "Γ": r"\Gamma",
@@ -78,7 +84,7 @@ GREEK_TO_LATEX: Dict[str, str] = {
     "χ": r"\chi",
     "ψ": r"\psi",
     "ω": r"\omega",
-    # Variant and accented forms that appear in mathematical prose.
+    # Variant and accented Greek forms.
     "ϐ": r"\beta",
     "ϑ": r"\vartheta",
     "ϒ": r"\Upsilon",
@@ -89,6 +95,8 @@ GREEK_TO_LATEX: Dict[str, str] = {
     "ϵ": r"\epsilon",
     "ϴ": r"\Theta",
     "ϲ": r"\varsigma",
+    "Ϝ": r"\mathrm{F}",
+    "ϝ": r"\mathrm{f}",
     "Ά": r"\acute{\mathrm{A}}",
     "Έ": r"\acute{\mathrm{E}}",
     "Ή": r"\acute{\mathrm{H}}",
@@ -109,7 +117,107 @@ GREEK_TO_LATEX: Dict[str, str] = {
     "Ϋ": r"\ddot{\Upsilon}",
     "ΐ": r"\acute{\ddot{\iota}}",
     "ΰ": r"\acute{\ddot{\upsilon}}",
+    # Letterlike symbols and other math letters.
+    "ð": r"\eth",
+    "Ƶ": r"\bar{Z}",
+    "ℂ": r"\mathbb{C}",
+    "ℇ": r"\mathrm{e}",
+    "ℊ": r"\mathcal{g}",
+    "ℋ": r"\mathcal{H}",
+    "ℌ": r"\mathfrak{H}",
+    "ℍ": r"\mathbb{H}",
+    "ℎ": r"\mathrm{h}",
+    "ℏ": r"\hbar",
+    "ℐ": r"\mathcal{I}",
+    "ℑ": r"\Im",
+    "ℒ": r"\mathcal{L}",
+    "ℓ": r"\ell",
+    "ℕ": r"\mathbb{N}",
+    "ℙ": r"\mathbb{P}",
+    "ℚ": r"\mathbb{Q}",
+    "ℛ": r"\mathcal{R}",
+    "ℜ": r"\Re",
+    "ℝ": r"\mathbb{R}",
+    "ℤ": r"\mathbb{Z}",
+    "ℨ": r"\mathfrak{Z}",
+    "Å": r"\mathring{\mathrm{A}}",
+    "ℬ": r"\mathcal{B}",
+    "ℭ": r"\mathfrak{C}",
+    "ℯ": r"\mathcal{e}",
+    "ℰ": r"\mathcal{E}",
+    "ℱ": r"\mathcal{F}",
+    "Ⅎ": r"\mathrm{F}",
+    "ℳ": r"\mathcal{M}",
+    "ℴ": r"\mathcal{o}",
+    "ℵ": r"\aleph",
+    "ℶ": r"\beth",
+    "ℷ": r"\gimel",
+    "ℸ": r"\daleth",
+    "ℼ": r"\mathbb{\pi}",
+    "ℽ": r"\mathbb{\gamma}",
+    "ℾ": r"\mathbb{\Gamma}",
+    "ℿ": r"\mathbb{\Pi}",
+    "ⅅ": r"\mathbb{D}",
+    "ⅆ": r"\mathbb{d}",
+    "ⅇ": r"\mathbb{e}",
+    "ⅈ": r"\mathbb{i}",
+    "ⅉ": r"\mathbb{j}",
 }
+
+_MATH_STYLE_TEMPLATES: Tuple[Tuple[str, str], ...] = (
+    ("SANS-SERIF BOLD ITALIC ", r"\boldsymbol{\mathsf{%s}}"),
+    ("SANS-SERIF BOLD ", r"\mathsf{\mathbf{%s}}"),
+    ("SANS-SERIF ITALIC ", r"\mathsf{\mathit{%s}}"),
+    ("SANS-SERIF ", r"\mathsf{%s}"),
+    ("BOLD ITALIC ", r"\boldsymbol{%s}"),
+    ("BOLD SCRIPT ", r"\boldsymbol{\mathcal{%s}}"),
+    ("BOLD FRAKTUR ", r"\boldsymbol{\mathfrak{%s}}"),
+    ("BOLD ", r"\mathbf{%s}"),
+    ("ITALIC ", r"\mathit{%s}"),
+    ("SCRIPT ", r"\mathcal{%s}"),
+    ("FRAKTUR ", r"\mathfrak{%s}"),
+    ("DOUBLE-STRUCK ", r"\mathbb{%s}"),
+    ("MONOSPACE ", r"\mathtt{%s}"),
+)
+
+# Dotless bases were dropped from the basic table, so their mathematical forms
+# have no plain base mapping.  Keep them out of _BASE_COMMANDS so the plain
+# Turkish and other language letters written in a caption stay untouched.
+_DOTLESS_COMMANDS: Dict[str, str] = {
+    "ı": r"\imath",
+    "ȷ": r"\jmath",
+}
+
+
+def _math_command(ch: str) -> Optional[str]:
+    """Return an ASCII LaTeX command for a Unicode math letter, or None."""
+    if ch.isascii():
+        return None
+    command = _BASE_COMMANDS.get(ch)
+    if command is not None:
+        return command
+    name = unicodedata.name(ch, "")
+    if not name.startswith("MATHEMATICAL "):
+        return None
+    rest = name[len("MATHEMATICAL "):]
+    template = None
+    for prefix, candidate in _MATH_STYLE_TEMPLATES:
+        if rest.startswith(prefix):
+            template = candidate
+            break
+    if template is None:
+        return None
+    base = unicodedata.normalize("NFKC", ch)
+    if len(base) != 1:
+        return None
+    if base in _BASE_COMMANDS:
+        return _BASE_COMMANDS[base]
+    if base in _DOTLESS_COMMANDS:
+        return _DOTLESS_COMMANDS[base]
+    if base.isascii() and base.isalpha():
+        return template % base
+    return None
+
 
 _CAPTION_KEYS = {"fig-cap", "fig-subcap", "tbl-cap", "tbl-subcap"}
 
@@ -293,19 +401,19 @@ def _transform_fragment(
     line_no: int,
     end: Optional[int] = None,
 ) -> Tuple[str, int]:
-    """Convert Greek characters in a bounded fragment to inline math."""
+    """Convert Unicode math letters in a bounded fragment to inline math."""
     fragment = body[start:end]
     kinds = _context_kinds(fragment)
     parts: List[str] = []
     pos = 0
     changed = 0
     for index, ch in enumerate(fragment):
-        command = GREEK_TO_LATEX.get(ch)
+        command = _math_command(ch)
         if command is None:
             continue
         if kinds[index] in (_CODE, _URL):
             logger.warning(
-                "Label text: Greek character %r on line %d is inside code or a "
+                "Label text: math letter %r on line %d is inside code or a "
                 "link destination and was left unchanged.",
                 ch,
                 line_no,
@@ -347,7 +455,7 @@ def _is_fence_close(body: str, char: str, length: int) -> bool:
 
 
 def heal_label_text(text: str) -> Tuple[str, int]:
-    """Convert Greek characters in label-bearing text to inline math.
+    """Convert Unicode math letters in label-bearing text to inline math.
 
     Returns the transformed document and the number of replacements.
     """
@@ -492,7 +600,10 @@ def heal_label_text(text: str) -> Tuple[str, int]:
         if image_match:
             start = image_match.start("alt")
             length = len(image_match.group("alt"))
-            if length and any(ch in GREEK_TO_LATEX for ch in image_match.group("alt")):
+            if length and any(
+                _math_command(ch) is not None
+                for ch in image_match.group("alt")
+            ):
                 flags = [False] * length
                 transformed, changed = _transform_fragment(
                     body, start, flags, line_no, end=start + length
@@ -551,7 +662,7 @@ def _discover_documents(
 
 
 def normalize_label_text(docs_root: Path) -> bool:
-    """Heal Greek characters in label-bearing text across a docs tree.
+    """Heal Unicode math letters in label-bearing text across a docs tree.
 
     Runs as part of the default pre-build sequence.  Returns True on success.
     """
@@ -580,15 +691,15 @@ def normalize_label_text(docs_root: Path) -> bool:
         total += changed
         modified += 1
         logger.info(
-            "Label text: converted %d Greek character(s) in %s",
+            "Label text: converted %d math letter(s) in %s",
             changed, qmd.relative_to(docs_root),
         )
 
     if modified:
         logger.info(
-            "Label text: converted %d Greek character(s) in %d file(s).",
+            "Label text: converted %d math letter(s) in %d file(s).",
             total, modified,
         )
     else:
-        logger.info("Label text: no Greek characters in headings or captions.")
+        logger.info("Label text: no math letters in headings or captions.")
     return True

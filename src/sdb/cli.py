@@ -400,7 +400,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Run pre-render steps (latest docs, path resolution, label text, formatting)",
         description="Execute the default pre-build sequence: generate latest docs, "
         "resolve relative paths and includes, dedupe footnote references, "
-        "normalize Greek characters in LaTeX label text, and format QMD/MD files. "
+        "normalize Unicode math letters in LaTeX label text, and format QMD/MD files. "
         "These same steps run automatically before every build.",
     )
     pre_parser.add_argument(
