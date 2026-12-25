@@ -186,6 +186,25 @@ class TestHealLabelText:
         )
         assert changed == 1
 
+    def test_multiline_quoted_caption(self) -> None:
+        text = _cell('#| fig-cap: "line Σ\n#|   line π"\n')
+        healed, changed = heal_label_text(text)
+        assert healed == _cell(
+            r'#| fig-cap: "line $\\Sigma$' + "\n"
+            + r'#|   line $\\pi$"' + "\n"
+        )
+        assert changed == 2
+
+    def test_option_like_line_after_code_untouched(self) -> None:
+        text = _cell(
+            '#| label: fig-x\n'
+            'code = 1\n'
+            '#| fig-cap: "Σ"\n'
+        )
+        healed, changed = heal_label_text(text)
+        assert healed == text
+        assert changed == 0
+
     def test_idempotent(self) -> None:
         source = _cell('#| fig-cap: "observe(Σ, F)"\n')
         first = heal_label_text(source)[0]
@@ -203,15 +222,18 @@ class TestNormalizeLabelText:
         path.write_text(content, encoding="utf-8")
         return path
 
-    def test_only_qmd_files_processed(self, tmp_path: Path) -> None:
-        content = _cell('#| fig-cap: "Σ"\n')
-        self._write(tmp_path, "doc.qmd", content)
-        self._write(tmp_path, "doc.md", content)
+    def test_qmd_and_md_documents_processed(self, tmp_path: Path) -> None:
+        self._write(tmp_path, "doc.qmd", "# Σ\n")
+        self._write(tmp_path, "doc.md", "# Σ\n")
+        self._write(tmp_path, "notes.txt", "# Σ\n")
         normalize_label_text(tmp_path)
-        assert (tmp_path / "doc.qmd").read_text(encoding="utf-8") == _cell(
-            r'#| fig-cap: "$\\Sigma$"' + "\n"
+        assert (tmp_path / "doc.qmd").read_text(encoding="utf-8") == (
+            r"# $\Sigma$" + "\n"
         )
-        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == content
+        assert (tmp_path / "doc.md").read_text(encoding="utf-8") == (
+            r"# $\Sigma$" + "\n"
+        )
+        assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "# Σ\n"
 
     def test_system_ignored_dirs_skipped(self, tmp_path: Path) -> None:
         content = _cell('#| fig-cap: "Σ"\n')
@@ -232,8 +254,8 @@ class TestNormalizeLabelText:
             r"# $\Sigma$" + "\n"
         )
 
-    def test_no_qmd_files_returns_true(self, tmp_path: Path) -> None:
-        self._write(tmp_path, "readme.md", "# Σ\n")
+    def test_no_documents_returns_true(self, tmp_path: Path) -> None:
+        self._write(tmp_path, "readme.txt", "# Σ\n")
         assert normalize_label_text(tmp_path) is True
 
     def test_invalid_utf8_file_skipped(self, tmp_path: Path) -> None:

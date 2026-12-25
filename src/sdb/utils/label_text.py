@@ -314,7 +314,9 @@ def _transform_fragment(
         replacement = _replacement(
             command,
             in_math=kinds[index] == _MATH,
-            double_quoted=double_quoted[index],
+            double_quoted=(
+                double_quoted[index] if index < len(double_quoted) else False
+            ),
         )
         parts.append(fragment[pos:index])
         parts.append(replacement)
@@ -358,6 +360,7 @@ def heal_label_text(text: str) -> Tuple[str, int]:
     fence_char = ""
     fence_length = 0
     executable = False
+    option_block = False
     caption_state: Optional[str] = None
     total = 0
     out: List[str] = []
@@ -377,6 +380,7 @@ def heal_label_text(text: str) -> Tuple[str, int]:
             fence_char = fence_text[0]
             fence_length = len(fence_text)
             executable = bool(re.match(r"^\s*\{", fence_match.group("info")))
+            option_block = executable
             caption_state = None
             in_fence = True
             out.append(raw)
@@ -386,10 +390,19 @@ def heal_label_text(text: str) -> Tuple[str, int]:
             if fence_match and _is_fence_close(body, fence_char, fence_length):
                 in_fence = False
                 executable = False
+                option_block = False
                 caption_state = None
                 out.append(raw)
                 continue
             if not executable:
+                out.append(raw)
+                continue
+            if not option_block:
+                out.append(raw)
+                continue
+            if not _ANY_OPTION_LINE_RE.match(body):
+                option_block = False
+                caption_state = None
                 out.append(raw)
                 continue
 
@@ -524,16 +537,17 @@ def _load_build_yml_excludes(docs_root: Path) -> List[str]:
     return []
 
 
-def _discover_qmd_files(
+def _discover_documents(
     docs_root: Path, exclude_patterns: List[str]
 ) -> List[Path]:
     files: List[Path] = []
-    for path in sorted(docs_root.rglob("*.qmd")):
-        rel = path.relative_to(docs_root).as_posix()
-        if matches_exclude(rel, exclude_patterns):
-            continue
-        files.append(path)
-    return files
+    for pattern in ("*.qmd", "*.md"):
+        for path in sorted(docs_root.rglob(pattern)):
+            rel = path.relative_to(docs_root).as_posix()
+            if matches_exclude(rel, exclude_patterns):
+                continue
+            files.append(path)
+    return sorted(set(files))
 
 
 def normalize_label_text(docs_root: Path) -> bool:
@@ -542,9 +556,9 @@ def normalize_label_text(docs_root: Path) -> bool:
     Runs as part of the default pre-build sequence.  Returns True on success.
     """
     exclude_patterns = _load_build_yml_excludes(docs_root)
-    files = _discover_qmd_files(docs_root, exclude_patterns)
+    files = _discover_documents(docs_root, exclude_patterns)
     if not files:
-        logger.info("Label text: no .qmd files to process.")
+        logger.info("Label text: no documents to process.")
         return True
 
     total = 0
