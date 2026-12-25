@@ -101,6 +101,7 @@ Credentials travel in the environment, never in the request. Deploy is its own i
 - Latest docs: regenerate `_include/_updated_docs_list.qmd` from git-tracked documents.
 - Path resolution: resolve relative asset paths and includes.
 - Footnote deduplication: keep the first use of each footnote tag.
+- Label text: convert Unicode math letters in headings and figure or table captions to inline math, so a LaTeX label title stays stable across runs.
 - Formatting: `rumdl fmt`.
 - Metadata: write the `_metadata.tex` a PDF or beamer header consumes, and repair a header that names a metadata macro without referencing the file that declares it.
 

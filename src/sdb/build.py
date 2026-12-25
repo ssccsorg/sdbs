@@ -45,6 +45,7 @@ from .render import (
 from sdb.resolve import resolve_all
 from sdb.provenance import generate_provenance, write_record
 from sdb.utils.footnotes import clean_duplicate_footnotes
+from sdb.utils.label_text import normalize_label_text
 from sdb.utils.latest import generate_latest_docs
 from sdb.utils.llms import generate_llms_txt
 from sdb.utils.metadata import generate_metadata_for, generate_metadata_tex
@@ -722,6 +723,7 @@ _DEFAULT_PRE_BUILD: List[Callable[[Path], Any] | List[str]] = [
     generate_latest_docs,
     resolve_all,
     clean_duplicate_footnotes,
+    normalize_label_text,
     ["rumdl", "fmt", ".", "--silent", "--disable", "MD036"],
     generate_provenance,
     generate_metadata_tex,
