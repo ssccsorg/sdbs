@@ -34,6 +34,10 @@ class TestDefaultCommandConstants:
         from sdb.utils.footnotes import clean_duplicate_footnotes
         assert clean_duplicate_footnotes in _DEFAULT_PRE_BUILD
 
+    def test_pre_build_has_callable_normalize_label_text(self) -> None:
+        from sdb.utils.label_text import normalize_label_text
+        assert normalize_label_text in _DEFAULT_PRE_BUILD
+
     def test_pre_build_has_rumdl(self) -> None:
         assert ["rumdl", "fmt", ".", "--silent", "--disable", "MD036"] in _DEFAULT_PRE_BUILD
 

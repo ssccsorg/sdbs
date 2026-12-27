@@ -244,7 +244,7 @@ verify_outputs() {
   echo ""
   check_html   "$site/index.html"     "index.qmd -> HTML"     || failed=1
   check_html   "$site/code_of_conduct.html" "code_of_conduct.qmd -> HTML" || failed=1
-  check_signed "$site/projects/nexus/whitepaper.pdf" "$label signed PDF" || failed=1
+  check_signed "$site/projects/nexus/index.pdf" "$label signed PDF" || failed=1
   check_file   "$docs_dir/_include/_updated_docs_list.qmd" "pre-build: _updated_docs_list.qmd" || failed=1
   check_file   "$docs_dir/_llms/llms.txt"                  "post-render: llms.txt"           || failed=1
 
@@ -271,7 +271,7 @@ check_cache "$LOG1" "Phase 1 cache" cold || { echo "[FAIL] Phase 1 cache check f
 # The digest is what the warm phase has to reproduce. A re-render would differ
 # even when every output looks the same, so equality is the proof that the
 # cache served the file rather than the renderer.
-SIGNED_PDF="$BUILD_DIR/docs/_site/projects/nexus/whitepaper.pdf"
+SIGNED_PDF="$BUILD_DIR/docs/_site/projects/nexus/index.pdf"
 COLD_DIGEST=$(sha256sum "$SIGNED_PDF" | cut -d' ' -f1)
 
 # ------------------------------------------------------------------
@@ -302,7 +302,7 @@ fi
 # reach the cache key. Otherwise the build serves the artifact signed under the
 # assertions it no longer declares, and every deployed copy keeps stating them.
 # ------------------------------------------------------------------
-MANIFEST="$BUILD_DIR/docs/projects/nexus/whitepaper.c2pa_manifest.json"
+MANIFEST="$BUILD_DIR/docs/projects/nexus/index.c2pa_manifest.json"
 cp "$MANIFEST" "$MANIFEST.phase2"
 "${PYTHON:-python3}" - "$MANIFEST" <<'PY'
 import json
